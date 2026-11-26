@@ -406,9 +406,9 @@
         if (ponto) ponto.remove();
       }
     }
+    // A conversa pode estar fora da tela (rolagem ou filtro). Isso é normal, não avisa nada.
     if (titulos.size && !pintadas && !avisouDebug) {
       avisouDebug = true;
-      console.warn(TAG, 'não achei na lista:', Array.from(titulos.keys()), 'linhas:', linhas.length);
     }
   }
 
