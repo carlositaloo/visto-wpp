@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Configurações - Visto só respondendo</title>
+  <style>
+    :root { --fundo:#111b21; --cartao:#202c33; --texto:#e9edef; --fraco:#8696a0; --verde:#00a884; }
+    body { background: var(--fundo); color: var(--texto); font-family: Segoe UI, sans-serif;
+           max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    .sub { color: var(--fraco); margin-top: 0; }
+    .cartao { background: var(--cartao); border-radius: 10px; padding: 14px 16px; margin: 12px 0; }
+    .topo { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .titulo { font-weight: 600; font-size: 15px; }
+    .desc { color: var(--fraco); font-size: 13px; margin: 4px 0 0; }
+    .extra { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; }
+    input[type=text], input[type=number], textarea {
+      background: var(--fundo); color: var(--texto); border: 1px solid #3b4a54; border-radius: 6px;
+      padding: 6px 8px; font-family: inherit; font-size: 13px; }
+    input[type=number] { width: 64px; }
+    textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 34px; }
+    .chave { position: relative; width: 40px; height: 22px; flex: none; }
+    .chave input { opacity: 0; width: 0; height: 0; }
+    .chave span { position: absolute; inset: 0; background: #3b4a54; border-radius: 11px; cursor: pointer; transition: .2s; }
+    .chave span::before { content: ''; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px;
+                          background: #fff; border-radius: 50%; transition: .2s; }
+    .chave input:checked + span { background: var(--verde); }
+    .chave input:checked + span::before { transform: translateX(18px); }
+    .resp { display: grid; grid-template-columns: 120px 1fr 32px; gap: 8px; margin-top: 8px; align-items: start; }
+    button { background: var(--verde); color: #111b21; border: 0; border-radius: 6px; padding: 6px 12px;
+             font-weight: 600; cursor: pointer; font-family: inherit; }
+    button.apagar { background: #3b4a54; color: var(--texto); padding: 6px 0; }
+    #salvo { color: var(--verde); font-size: 13px; height: 18px; }
+  </style>
+</head>
+<body>
+  <h1>Configurações</h1>
+  <p class="sub">Cada pessoa liga só o que quiser. Salva sozinho. Recarregue o WhatsApp Web depois de mudar.</p>
+  <div id="salvo"></div>
+
+  <div class="cartao">
+    <div class="topo"><div class="titulo">Seu nome</div></div>
+    <p class="desc">Usado na assinatura e no "Assumir conversa".</p>
+    <div class="extra"><input type="text" id="nome" placeholder="Ex.: Carlos" maxlength="30"></div>
+  </div>
+
+  <div class="cartao">
+    <div class="topo"><div class="titulo">Segurar o visto</div>
+      <label class="chave"><input type="checkbox" data-chave="visto"><span></span></label></div>
+    <p class="desc">A conversa só fica lida quando você responde ou clica em "Marcar como lida". Bolinha vermelha = você já viu.</p>
+  </div>
+
+  <div class="cartao">
+    <div class="topo"><div class="titulo">Assinatura</div>
+      <label class="chave"><input type="checkbox" data-chave="assinatura"><span></span></label></div>
+    <p class="desc">Põe <b>*Seu nome:*</b> no começo de cada mensagem de texto. O cliente sabe quem respondeu.</p>
+  </div>
+
+  <div class="cartao">
+    <div class="topo"><div class="titulo">Assumir conversa</div>
+      <label class="chave"><input type="checkbox" data-chave="assumir"><span></span></label></div>
+    <p class="desc">Botão "Assumir" no topo da conversa. Põe a conversa na lista "Atendendo Seu nome" (as listas ficam do lado de Favoritos e Grupos e aparecem em todos os aparelhos da conta).</p>
+  </div>
+
+  <div class="cartao">
+    <div class="topo"><div class="titulo">Tempo de espera</div>
+      <label class="chave"><input type="checkbox" data-chave="espera"><span></span></label></div>
+    <p class="desc">Mostra na lista há quanto tempo o cliente espera resposta. Use o botão <b>Encerrar</b> no topo da conversa quando não precisa mais responder (ex.: o cliente só disse "obrigado"). Se ele mandar mensagem nova, volta a contar.</p>
+    <div class="extra">
+      Amarelo depois de <input type="number" min="1" id="esperaAmarelo"> min
+      · Vermelho depois de <input type="number" min="1" id="esperaVermelho"> min
+    </div>
+  </div>
+
+  <div class="cartao">
+    <div class="topo"><div class="titulo">Respostas prontas</div>
+      <label class="chave"><input type="checkbox" data-chave="respostas"><span></span></label></div>
+    <p class="desc">Digite o atalho (ex.: <b>/sair</b>) na caixa de mensagem e aperte <b>Tab</b> ou <b>Enter</b>, ou clique na sugestão.</p>
+    <div id="listaRespostas"></div>
+    <div class="extra"><button id="novaResposta">+ Nova resposta</button></div>
+  </div>
+
+  <div class="cartao">
+    <div class="topo"><div class="titulo">Esconder senhas e CPFs</div>
+      <label class="chave"><input type="checkbox" data-chave="esconder"><span></span></label></div>
+    <p class="desc">Borra mensagens com "senha", "cpf" ou número de CPF. Passe o mouse em cima para ver.</p>
+  </div>
+
+  <div class="cartao">
+    <div class="topo"><div class="titulo">Resumo do dia</div>
+      <label class="chave"><input type="checkbox" data-chave="resumo"><span></span></label></div>
+    <p class="desc">Mostra no canto da lista quantas conversas foram respondidas hoje e quantas estão esperando. Fica salvo no navegador: o F5 não zera, e zera sozinho no dia seguinte.</p>
+  </div>
+
+  <script src="padrao.js"></script>
+  <script src="opcoes.js"></script>
+</body>
+</html>

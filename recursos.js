@@ -1,0 +1,599 @@
+// Roda dentro do WhatsApp Web.
+// Funções extras para a equipe. Cada uma liga e desliga nas Configurações.
+(function () {
+  const TAG = '[Visto - extras]';
+  let cfg = { visto: true };
+
+  window.addEventListener('message', (e) => {
+    if (e.source === window && e.data && e.data.origem === 'visto-ext' && e.data.config) {
+      cfg = e.data.config;
+    }
+  });
+  setTimeout(() => window.postMessage({ origem: 'visto-pagina', pedir: true }, '*'), 1500);
+
+  // ---------- Ajudantes ----------
+  function mod(nome) {
+    try { return window.require && window.require(nome); } catch (_) { return null; }
+  }
+  function listaDe(col) {
+    if (!col) return [];
+    if (col.getModelsArray) return col.getModelsArray();
+    return col.models || [];
+  }
+  function todasConversas() {
+    const m = mod('WAWebChatCollection');
+    return listaDe(m && (m.ChatCollection || m.default));
+  }
+  function idDe(chat) {
+    try { return chat.id._serialized || String(chat.id); } catch (_) { return null; }
+  }
+  function limpar(t) {
+    return (t || '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  }
+  function tituloDe(chat) {
+    try {
+      return limpar(chat.formattedTitle || chat.name || (chat.contact && (chat.contact.name || chat.contact.pushname)) || '');
+    } catch (_) { return ''; }
+  }
+  function mensagens(chat) {
+    try { return listaDe(chat.msgs); } catch (_) { return []; }
+  }
+  function ultimaMsg(chat) {
+    const l = mensagens(chat);
+    for (let i = l.length - 1; i >= 0; i--) {
+      const m = l[i];
+      // Pula avisos do sistema (sem texto e sem mídia, tipo "e2e_notification").
+      if (m && m.id && !/notification|gp2|e2e|revoked/.test(String(m.type || ''))) return m;
+    }
+    return null;
+  }
+  function chatAberto() {
+    const ativo = todasConversas().find((c) => c.active);
+    if (ativo) return ativo;
+    const topo = document.querySelector('#main header span[title], #main header span[dir="auto"]');
+    const t = topo && limpar(topo.getAttribute('title') || topo.textContent);
+    return t ? todasConversas().find((c) => tituloDe(c) === t) : null;
+  }
+  function trocar(objeto, nomeFn, criar) {
+    const original = objeto && objeto[nomeFn];
+    if (typeof original !== 'function' || original.__recursosExt) return !!(original && original.__recursosExt);
+    const nova = criar(original);
+    nova.__recursosExt = true;
+    // Copia as marcas do outro script, para ele não achar que perdeu a troca dele.
+    if (original.__vistoExt) { nova.__vistoExt = true; nova.__vistoOriginal = original.__vistoOriginal; }
+    try { objeto[nomeFn] = nova; } catch (_) {}
+    if (objeto[nomeFn] !== nova) {
+      try { Object.defineProperty(objeto, nomeFn, { value: nova, writable: true, configurable: true }); } catch (_) {}
+    }
+    const ok = objeto[nomeFn] === nova;
+    console.log(TAG, nomeFn, ok ? 'instalado' : 'NÃO instalado');
+    return ok;
+  }
+
+  // CSS das funções
+  const estilo = document.createElement('style');
+  estilo.textContent = `
+    .vxBorrado { filter: blur(5px); transition: filter .15s; }
+    .vxBorrado:hover { filter: none; }
+    .vxChip { position:absolute; right:72px; top:13px; z-index:5; pointer-events:none;
+      font-size:11px; font-weight:600; line-height:16px; padding:0 6px; border-radius:8px;
+      background:#2a3942; color:#aebac1; font-family:inherit; white-space:nowrap; }
+    .vxChip.amarelo { background:#f7c948; color:#111b21; }
+    .vxChip.vermelho { background:#f15c6d; color:#111b21; }
+    .vxResumo { position:absolute; right:12px; bottom:10px; z-index:50; cursor:help;
+      background:#202c33; color:#e9edef; font-size:12px; padding:4px 10px; border-radius:12px;
+      box-shadow:0 1px 3px rgba(11,20,26,.4); font-family:inherit; }
+    .vxTopo { position:absolute; right:250px; top:50%; transform:translateY(-50%); z-index:50;
+      display:flex; gap:6px; }
+    .vxBotao { border:0; border-radius:12px; padding:3px 10px; font-size:11.5px; font-weight:600;
+      cursor:pointer; font-family:inherit; background:#00a884; color:#111b21; }
+    .vxBotao.meu { background:#2a3942; color:#e9edef; }
+    .vxBotao:hover { filter:brightness(1.15); }
+    .vxBotao:disabled { cursor:default; filter:none; }
+    .vxSugestoes { position:absolute; left:60px; bottom:64px; z-index:999; min-width:260px; max-width:520px;
+      background:#233138; color:#e9edef; border-radius:8px; box-shadow:0 2px 8px rgba(0,0,0,.5);
+      font-size:13px; overflow:hidden; font-family:inherit; }
+    .vxSugestoes div { padding:6px 12px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .vxSugestoes div.ativa, .vxSugestoes div:hover { background:#2a3942; }
+    .vxSugestoes b { color:#00a884; margin-right:8px; }
+  `;
+  (document.head || document.documentElement).appendChild(estilo);
+
+  // ---------- 1) Assinatura ----------
+  function prefixo() {
+    return cfg.assinatura && cfg.nome ? '*' + cfg.nome + ':*\n' : '';
+  }
+  function expandirAtalho(texto) {
+    if (!cfg.respostas || typeof texto !== 'string') return texto;
+    const t = texto.trim().toLowerCase();
+    if (!t.startsWith('/')) return texto;
+    const r = (cfg.listaRespostas || []).find((x) => x.atalho && x.texto && x.atalho.toLowerCase() === t);
+    return r ? r.texto : texto;
+  }
+  function assinar(texto) {
+    // Plano B das respostas prontas: se mandou só "/sair", troca pelo texto na hora de enviar.
+    texto = expandirAtalho(texto);
+    const p = prefixo();
+    if (!p || typeof texto !== 'string' || !texto.trim() || texto.startsWith(p)) return texto;
+    return p + texto;
+  }
+  function instalarAssinatura() {
+    let ok = false;
+    const t = mod('WAWebSendTextMsgChatAction');
+    if (t) {
+      ok = trocar(t, 'sendTextMsgToChat', (orig) => function (chat, texto, ...resto) {
+        return orig.call(this, chat, assinar(texto), ...resto);
+      }) || ok;
+    }
+    const m = mod('WAWebSendMsgChatAction');
+    if (m) {
+      ok = trocar(m, 'addAndSendMsgToChat', (orig) => function (chat, msg, ...resto) {
+        try {
+          if (msg && msg.type === 'chat' && typeof msg.body === 'string') msg.body = assinar(msg.body);
+        } catch (_) {}
+        return orig.call(this, chat, msg, ...resto);
+      }) || ok;
+    }
+    return ok;
+  }
+
+  // ---------- 2) Assumir conversa (etiqueta) ----------
+  let colEtiquetas = null;
+  function etiquetas() {
+    if (colEtiquetas) return colEtiquetas;
+    const tenta = (m) => {
+      if (!m) return null;
+      for (const k of ['LabelCollection', 'LabelCollectionImpl', 'default']) {
+        const v = m[k];
+        if (v && typeof v.addOrRemoveLabels === 'function') return v;
+      }
+      return typeof m.addOrRemoveLabels === 'function' ? m : null;
+    };
+    colEtiquetas = tenta(mod('WAWebLabelCollection'));
+    if (!colEtiquetas) {
+      try {
+        const mapa = window.require('__debug').modulesMap;
+        for (const nome of Object.keys(mapa)) {
+          if (!/^WA.*Label.*Collection/.test(nome)) continue;
+          colEtiquetas = tenta(mod(nome));
+          if (colEtiquetas) break;
+        }
+      } catch (_) {}
+    }
+    return colEtiquetas;
+  }
+  function nomeEtiqueta() { return 'Atendendo ' + cfg.nome; }
+  function igual(a, b) { return limpar(a).toLowerCase() === limpar(b).toLowerCase(); }
+  function acharEtiqueta(nome) {
+    return listaDe(etiquetas()).find((l) => igual(l.name || '', nome)) || null;
+  }
+  function quemAtende(chat) {
+    const ids = ((chat && chat.labels) || []).map(String);
+    if (!ids.length) return null;
+    for (const l of listaDe(etiquetas())) {
+      if (ids.includes(String(l.id)) && /^Atendendo /i.test(limpar(l.name || ''))) return limpar(l.name).replace(/^Atendendo /i, '');
+    }
+    return null;
+  }
+  // No WhatsApp normal, as "Listas" (Favoritos, Grupos, +) são etiquetas por dentro.
+  let acaoCriar = null;
+  function acharAcaoCriar() {
+    if (acaoCriar) return acaoCriar;
+    try {
+      const mapa = window.require('__debug').modulesMap;
+      for (const nome of Object.keys(mapa)) {
+        if (!/^WAWeb.*Label/.test(nome)) continue;
+        const m = mod(nome);
+        if (m && typeof m.labelAddAction === 'function') { acaoCriar = m.labelAddAction; break; }
+      }
+    } catch (_) {}
+    return acaoCriar;
+  }
+  async function criarEtiqueta(col, nome) {
+    let cor = null;
+    try { cor = col.getNextAvailableColor ? await col.getNextAvailableColor() : null; } catch (_) {}
+    const jeitos = [];
+    const acao = acharAcaoCriar();
+    if (acao) {
+      jeitos.push(() => acao(nome, cor));
+      jeitos.push(() => acao(nome, null));
+    }
+    if (typeof col.addNewLabel === 'function') jeitos.push(() => col.addNewLabel(nome, cor || 0));
+    for (const j of jeitos) {
+      try { await j(); } catch (err) { console.warn(TAG, 'criar etiqueta: tentativa falhou', err); }
+      for (let i = 0; i < 8; i++) {
+        await new Promise((r) => setTimeout(r, 300));
+        const et = acharEtiqueta(nome);
+        if (et) return et;
+      }
+    }
+    return null;
+  }
+  async function alternarAssumir(chat) {
+    const col = etiquetas();
+    if (!col) { alert('Não achei as listas do WhatsApp. Veja o Console (F12).'); return; }
+    if (!cfg.nome) { alert('Coloque seu nome nas Configurações da extensão.'); return; }
+    let et = acharEtiqueta(nomeEtiqueta());
+    if (!et) et = await criarEtiqueta(col, nomeEtiqueta());
+    if (!et) {
+      console.warn(TAG, 'etiquetas que existem:', listaDe(col).map((l) => l.name));
+      alert(
+        'Não consegui criar a lista sozinho.\n\n' +
+        'Crie uma vez no WhatsApp:\n' +
+        '1. Em cima da lista de conversas, clique no "+" (do lado de Grupos).\n' +
+        '2. Crie uma lista com o nome exato: ' + nomeEtiqueta() + '\n' +
+        '3. Pode deixar a lista vazia e salvar.\n\n' +
+        'Depois clique em Assumir de novo.'
+      );
+      return;
+    }
+    const jaTem = ((chat.labels) || []).map(String).includes(String(et.id));
+    try {
+      await col.addOrRemoveLabels([{ id: et.id, type: jaTem ? 'remove' : 'add' }], [chat]);
+    } catch (err) {
+      console.warn(TAG, 'etiqueta falhou', err);
+      alert('Não consegui mudar a etiqueta. Veja o Console (F12).');
+    }
+  }
+  // Caixinha no topo da conversa com os botões "Encerrar" e "Assumir".
+  function caixaTopo(header) {
+    let c = document.querySelector('.vxTopo');
+    if (c && header.contains(c)) return c;
+    if (c) c.remove();
+    c = document.createElement('div');
+    c.className = 'vxTopo';
+    if (getComputedStyle(header).position === 'static') header.style.position = 'relative';
+    header.appendChild(c);
+    return c;
+  }
+  function botaoNa(caixa, classe, aoClicar) {
+    let b = caixa.querySelector('.' + classe);
+    if (!b) {
+      b = document.createElement('button');
+      b.className = 'vxBotao ' + classe;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const c = chatAberto();
+        if (c) aoClicar(c);
+      });
+      caixa.appendChild(b);
+    }
+    return b;
+  }
+  function tirar(caixa, classe) {
+    const b = caixa && caixa.querySelector('.' + classe);
+    if (b) b.remove();
+  }
+  function botoesTopo() {
+    const header = document.querySelector('#main header');
+    const chat = header && chatAberto();
+    if (!chat || (!cfg.assumir && !cfg.espera)) {
+      const c = document.querySelector('.vxTopo');
+      if (c) c.remove();
+      return;
+    }
+    const caixa = caixaTopo(header);
+
+    // Encerrar: para o relógio de espera (ex.: o cliente só disse "obrigado").
+    if (cfg.espera) {
+      const fechada = estaEncerrada(chat);
+      const esperando = fechada || minutosEsperando(chat) !== null;
+      if (esperando) {
+        const b = botaoNa(caixa, 'vxEncerrar', (c) => alternarEncerrar(c));
+        const t = fechada ? 'Encerrada ✕' : 'Encerrar';
+        if (b.textContent !== t) b.textContent = t;
+        b.classList.toggle('meu', fechada);
+        b.title = fechada ? 'Clique para voltar a contar o tempo' : 'Para de contar o tempo de espera desta conversa';
+      } else tirar(caixa, 'vxEncerrar');
+    } else tirar(caixa, 'vxEncerrar');
+
+    if (cfg.assumir) {
+      const b = botaoNa(caixa, 'vxAssumir', (c) => alternarAssumir(c));
+      const quem = quemAtende(chat);
+      const meu = quem && igual(quem, cfg.nome);
+      const texto = meu ? 'Atendendo: você ✕' : quem ? 'Atendendo: ' + quem : 'Assumir';
+      if (b.textContent !== texto) b.textContent = texto;
+      b.classList.toggle('meu', !!quem);
+      b.title = meu ? 'Clique para soltar a conversa' : quem ? 'Outra pessoa já assumiu' : 'Põe a etiqueta com seu nome';
+      b.disabled = !!quem && !meu;
+    } else tirar(caixa, 'vxAssumir');
+  }
+
+  // ---------- Encerradas (salvo neste navegador) ----------
+  const CHAVE_ENC = 'vxEncerradas';
+  let encerradas = {};
+  try { encerradas = JSON.parse(localStorage.getItem(CHAVE_ENC) || '{}') || {}; } catch (_) {}
+  function salvarEnc() {
+    // Guarda só os últimos 30 dias, para não crescer sem fim.
+    const limite = Date.now() / 1000 - 30 * 86400;
+    for (const k of Object.keys(encerradas)) if (encerradas[k] < limite) delete encerradas[k];
+    try { localStorage.setItem(CHAVE_ENC, JSON.stringify(encerradas)); } catch (_) {}
+  }
+  // Encerrada = você encerrou e não chegou mensagem nova do cliente depois.
+  function estaEncerrada(chat) {
+    const id = idDe(chat);
+    const t = id && encerradas[id];
+    if (!t) return false;
+    const m = ultimaMsg(chat);
+    return !m || (Number(m.t) || 0) <= t;
+  }
+  function alternarEncerrar(chat) {
+    const id = idDe(chat);
+    if (!id) return;
+    if (estaEncerrada(chat)) delete encerradas[id];
+    else {
+      const m = ultimaMsg(chat);
+      encerradas[id] = Math.max(Number(m && m.t) || 0, Math.floor(Date.now() / 1000));
+    }
+    salvarEnc();
+  }
+
+  // ---------- 3) Tempo de espera + quem atende, na lista ----------
+  function minutosEsperando(chat) {
+    const m = ultimaMsg(chat);
+    if (!m || !m.id || m.id.fromMe) return null;
+    if (estaEncerrada(chat)) return null;
+    const t = Number(m.t) || 0;
+    if (!t) return null;
+    return Math.max(0, Math.floor((Date.now() / 1000 - t) / 60));
+  }
+  function textoTempo(min) {
+    if (min < 60) return min + ' min';
+    if (min < 60 * 24) return Math.floor(min / 60) + ' h';
+    return Math.floor(min / 1440) + ' d';
+  }
+  function linhasDaLista(lado) {
+    let l = Array.from(lado.querySelectorAll('[role="listitem"], [role="row"]'));
+    return l.filter((x) => !l.some((o) => o !== x && o.contains(x)));
+  }
+  function nomesDaLinha(linha) {
+    const s = new Set();
+    for (const el of linha.querySelectorAll('span[title], span[dir="auto"]')) {
+      const t = limpar(el.getAttribute('title') || el.textContent);
+      if (t) s.add(t);
+    }
+    return s;
+  }
+  function pintarLista(porTitulo) {
+    const lado = document.getElementById('pane-side');
+    if (!lado) return;
+    for (const linha of linhasDaLista(lado)) {
+      let chat = null;
+      for (const n of nomesDaLinha(linha)) { if (porTitulo.has(n)) { chat = porTitulo.get(n); break; } }
+      let chip = linha.querySelector('.vxChip');
+      const partes = [];
+      let cor = '';
+      if (chat && cfg.assumir) {
+        const quem = quemAtende(chat);
+        if (quem) partes.push('👤 ' + (quem === cfg.nome ? 'você' : quem));
+      }
+      if (chat && cfg.espera) {
+        const min = minutosEsperando(chat);
+        if (min !== null && min < 60 * 24 * 7) {
+          partes.push('⏱ ' + textoTempo(min));
+          if (min >= (cfg.esperaVermelho || 60)) cor = 'vermelho';
+          else if (min >= (cfg.esperaAmarelo || 15)) cor = 'amarelo';
+        }
+      }
+      if (!partes.length) { if (chip) chip.remove(); continue; }
+      if (!chip) {
+        chip = document.createElement('span');
+        chip.className = 'vxChip';
+        if (getComputedStyle(linha).position === 'static') linha.style.position = 'relative';
+        linha.appendChild(chip);
+      }
+      const t = partes.join(' · ');
+      if (chip.textContent !== t) chip.textContent = t;
+      chip.className = 'vxChip' + (cor ? ' ' + cor : '');
+    }
+  }
+
+  // ---------- 4) Respostas prontas ----------
+  let caixaSug = null;
+  let sugestoes = [];
+  let sugAtiva = 0;
+  function campoMensagem() {
+    return document.querySelector('#main footer div[contenteditable="true"]');
+  }
+  function fecharSug() {
+    if (caixaSug) caixaSug.remove();
+    caixaSug = null;
+    sugestoes = [];
+  }
+  function selecionarTudo(campo) {
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.selectNodeContents(campo);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+  function colar(campo, texto) {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', texto);
+    campo.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }
+  // O WhatsApp usa um editor (Lexical) que só vê a seleção um pouco depois.
+  // Por isso: seleciona, espera, troca. Confere e, se sobrou o atalho, tenta de novo.
+  function inserir(texto) {
+    const campo = campoFocado() || campoMensagem();
+    fecharSug();
+    if (!campo) return;
+    const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
+    const certo = () => norm(textoDigitado(campo)) === norm(texto);
+    const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      const jeitos = [
+        () => document.execCommand('insertText', false, texto),
+        () => colar(campo, texto),
+        () => { document.execCommand('delete', false, null); return document.execCommand('insertText', false, texto); },
+      ];
+      for (const j of jeitos) {
+        campo.focus();
+        selecionarTudo(campo);
+        await esperar(40); // deixa o editor perceber a seleção
+        try { j(); } catch (_) {}
+        await esperar(80);
+        if (certo()) return;
+      }
+      console.warn(TAG, 'resposta pronta: o campo ficou diferente do esperado');
+    })();
+  }
+  function mostrarSug(lista) {
+    const main = document.getElementById('main');
+    if (!main) return;
+    if (!caixaSug) {
+      caixaSug = document.createElement('div');
+      caixaSug.className = 'vxSugestoes';
+      if (getComputedStyle(main).position === 'static') main.style.position = 'relative';
+      main.appendChild(caixaSug);
+    }
+    sugestoes = lista;
+    sugAtiva = Math.min(sugAtiva, lista.length - 1);
+    caixaSug.innerHTML = '';
+    lista.forEach((r, i) => {
+      const d = document.createElement('div');
+      if (i === sugAtiva) d.className = 'ativa';
+      const b = document.createElement('b');
+      b.textContent = r.atalho;
+      d.append(b, document.createTextNode(r.texto.replace(/\s+/g, ' ')));
+      d.addEventListener('mousedown', (e) => { e.preventDefault(); inserir(r.texto); });
+      caixaSug.appendChild(d);
+    });
+  }
+  // A caixa de digitar é a parte editável que está com o foco dentro da conversa.
+  function campoFocado() {
+    const a = document.activeElement;
+    if (!a || !a.isContentEditable) return null;
+    // Qualquer caixa editável fora da coluna da esquerda (lá fica a busca).
+    if (a.closest('#side, #pane-side')) return null;
+    return a.closest('[contenteditable="true"]') || a;
+  }
+  function textoDigitado(campo) {
+    return ((campo && (campo.innerText || campo.textContent)) || '').replace(/\u00a0/g, ' ').trim();
+  }
+  function achar(t) {
+    if (!/^\/\S{0,30}$/.test(t)) return [];
+    const b = t.toLowerCase();
+    return (cfg.listaRespostas || []).filter((r) => r.atalho && r.texto && r.atalho.toLowerCase().startsWith(b));
+  }
+  function atualizarSug() {
+    if (!cfg.respostas) { fecharSug(); return; }
+    const campo = campoFocado();
+    if (!campo) { fecharSug(); return; }
+    const lista = achar(textoDigitado(campo));
+    if (!lista.length) { fecharSug(); return; }
+    if (!caixaSug) sugAtiva = 0;
+    mostrarSug(lista);
+  }
+  // Mostra as sugestões quando solta a tecla (funciona mesmo se o WhatsApp esconder o "input").
+  window.addEventListener('keyup', (e) => {
+    if (['ArrowDown', 'ArrowUp', 'Tab', 'Enter', 'Escape'].includes(e.key)) return;
+    setTimeout(atualizarSug, 0);
+  }, true);
+  window.addEventListener('input', () => setTimeout(atualizarSug, 0), true);
+  window.addEventListener('keydown', (e) => {
+    if (!cfg.respostas) return;
+    const campo = campoFocado();
+    if (!campo) return;
+    // Recalcula na hora, sem depender da caixinha já estar aberta.
+    const lista = achar(textoDigitado(campo));
+    if (!lista.length) { fecharSug(); return; }
+    if (!caixaSug) { sugAtiva = 0; mostrarSug(lista); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      sugAtiva = (sugAtiva + (e.key === 'ArrowDown' ? 1 : lista.length - 1)) % lista.length;
+      mostrarSug(lista);
+    } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      inserir(lista[Math.min(sugAtiva, lista.length - 1)].texto);
+    } else if (e.key === 'Escape') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      fecharSug();
+    }
+  }, true);
+
+  // ---------- 5) Esconder senhas e CPFs ----------
+  const SENSIVEL = /senha|password|\bcpf\b|\d{3}\.\d{3}\.\d{3}-\d{2}/i;
+  function esconder() {
+    const alvos = document.querySelectorAll(
+      '#pane-side span[dir="auto"], #pane-side span[dir="ltr"], #main span.selectable-text, #main .copyable-text span[dir]'
+    );
+    for (const el of alvos) {
+      const marcar = cfg.esconder && !el.querySelector('span[dir], span.selectable-text') && SENSIVEL.test(el.textContent || '');
+      if (marcar) {
+        // Não borra o nome da conversa.
+        if (el.closest('#pane-side') && el.hasAttribute('title')) continue;
+        el.classList.add('vxBorrado');
+      } else if (el.classList.contains('vxBorrado')) {
+        el.classList.remove('vxBorrado');
+      }
+    }
+  }
+
+  // ---------- 6) Resumo do dia ----------
+  // As conversas respondidas hoje ficam salvas neste navegador, então o F5 não zera.
+  const CHAVE_DIA = 'vxRespondidasHoje';
+  function hojeTexto() {
+    const d = new Date();
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+  let dia = { data: hojeTexto(), ids: [] };
+  try {
+    const s = JSON.parse(localStorage.getItem(CHAVE_DIA) || 'null');
+    if (s && s.data === dia.data && Array.isArray(s.ids)) dia = s;
+  } catch (_) {}
+  function resumo(conversas) {
+    const lado = document.getElementById('side');
+    let r = document.querySelector('.vxResumo');
+    if (!cfg.resumo || !lado) { if (r) r.remove(); return; }
+    if (dia.data !== hojeTexto()) dia = { data: hojeTexto(), ids: [] }; // virou o dia
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    const desde = hoje.getTime() / 1000;
+    const ids = new Set(dia.ids);
+    const antes = ids.size;
+    let esperando = 0;
+    for (const c of conversas) {
+      const l = mensagens(c);
+      const id = idDe(c);
+      if (id && l.some((m) => m && m.id && m.id.fromMe && Number(m.t) >= desde)) ids.add(id);
+      if (minutosEsperando(c) !== null) {
+        const u = ultimaMsg(c);
+        if (u && Number(u.t) >= desde) esperando++;
+      }
+    }
+    if (ids.size !== antes) {
+      dia.ids = Array.from(ids);
+      try { localStorage.setItem(CHAVE_DIA, JSON.stringify(dia)); } catch (_) {}
+    }
+    if (!r) {
+      r = document.createElement('div');
+      r.className = 'vxResumo';
+      if (getComputedStyle(lado).position === 'static') lado.style.position = 'relative';
+      lado.appendChild(r);
+    }
+    const t = 'Hoje: ' + ids.size + ' respondidas · ' + esperando + ' esperando';
+    if (r.textContent !== t) r.textContent = t;
+    r.title = 'Respondidas: conversas em que a conta mandou mensagem hoje (você ou colegas).\n' +
+      'Esperando: a última mensagem é do cliente, chegou hoje e não foi encerrada.';
+  }
+
+  // ---------- Laço principal ----------
+  let assinaturaOk = false;
+  let tentativas = 0;
+  setInterval(() => {
+    try {
+      if (!assinaturaOk && tentativas < 120) { tentativas++; assinaturaOk = instalarAssinatura(); }
+      const conversas = todasConversas();
+      const porTitulo = new Map();
+      if (cfg.espera || cfg.assumir) for (const c of conversas) { const t = tituloDe(c); if (t) porTitulo.set(t, c); }
+      pintarLista(porTitulo);
+      botoesTopo();
+      esconder();
+      resumo(conversas);
+    } catch (err) {
+      console.warn(TAG, err);
+    }
+  }, 1000);
+
+  console.log(TAG, 'carregado');
+})();

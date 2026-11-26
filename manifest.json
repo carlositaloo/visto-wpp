@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Visto só respondendo (WhatsApp Web)",
+  "version": "2.5.0",
+  "description": "Segura o visto no WhatsApp Web até você responder, e traz funções para a equipe.",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://web.whatsapp.com/*"],
+  "background": {
+    "service_worker": "fundo.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Visto só respondendo"
+  },
+  "options_page": "opcoes.html",
+  "content_scripts": [
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["padrao.js", "ponte.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["bloqueio.js", "recursos.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}
