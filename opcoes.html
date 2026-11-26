@@ -39,8 +39,9 @@
   <div id="salvo"></div>
 
   <div class="cartao">
-    <div class="topo"><div class="titulo">Seu nome</div></div>
-    <p class="desc">Usado na assinatura e no "Assumir conversa".</p>
+    <div class="topo"><div class="titulo">Seu nome e assinatura</div>
+      <label class="chave" title="Assinatura: põe *Seu nome:* no começo das mensagens"><input type="checkbox" data-chave="assinatura"><span></span></label></div>
+    <p class="desc">Ligado: põe <b>*Seu nome:*</b> no começo de cada mensagem de texto, para o cliente saber quem respondeu. O nome também é usado no "Assumir conversa".</p>
     <div class="extra"><input type="text" id="nome" placeholder="Ex.: Carlos" maxlength="30"></div>
   </div>
 
@@ -48,12 +49,6 @@
     <div class="topo"><div class="titulo">Segurar o visto</div>
       <label class="chave"><input type="checkbox" data-chave="visto"><span></span></label></div>
     <p class="desc">A conversa só fica lida quando você responde ou clica em "Marcar como lida". Bolinha vermelha = você já viu.</p>
-  </div>
-
-  <div class="cartao">
-    <div class="topo"><div class="titulo">Assinatura</div>
-      <label class="chave"><input type="checkbox" data-chave="assinatura"><span></span></label></div>
-    <p class="desc">Põe <b>*Seu nome:*</b> no começo de cada mensagem de texto. O cliente sabe quem respondeu.</p>
   </div>
 
   <div class="cartao">
@@ -65,7 +60,7 @@
   <div class="cartao">
     <div class="topo"><div class="titulo">Tempo de espera</div>
       <label class="chave"><input type="checkbox" data-chave="espera"><span></span></label></div>
-    <p class="desc">Mostra na lista há quanto tempo o cliente espera resposta. Use o botão <b>Encerrar</b> no topo da conversa quando não precisa mais responder (ex.: o cliente só disse "obrigado"). Se ele mandar mensagem nova, volta a contar.</p>
+    <p class="desc">Mostra na lista há quanto tempo o cliente espera resposta. Use o botão <b>Encerrar</b> no topo da conversa quando não precisa mais responder (ex.: o cliente só disse "obrigado"). A conversa vai para a lista <b>Encerradas</b> do WhatsApp, e todos da equipe veem. Se o cliente mandar mensagem nova, ela sai da lista sozinha.</p>
     <div class="extra">
       Amarelo depois de <input type="number" min="1" id="esperaAmarelo"> min
       · Vermelho depois de <input type="number" min="1" id="esperaVermelho"> min

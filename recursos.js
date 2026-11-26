@@ -299,33 +299,118 @@
     } else tirar(caixa, 'vxAssumir');
   }
 
-  // ---------- Encerradas (salvo neste navegador) ----------
+  // ---------- Encerradas ----------
+  // Fica na lista "Encerradas" do WhatsApp, que aparece para todos da conta.
+  // Se o cliente mandar mensagem nova, a conversa sai da lista sozinha.
+  const LISTA_ENC = 'Encerradas';
   const CHAVE_ENC = 'vxEncerradas';
-  let encerradas = {};
+  let encerradas = {}; // id -> horário (segundos) da última mensagem quando foi encerrada
   try { encerradas = JSON.parse(localStorage.getItem(CHAVE_ENC) || '{}') || {}; } catch (_) {}
   function salvarEnc() {
-    // Guarda só os últimos 30 dias, para não crescer sem fim.
     const limite = Date.now() / 1000 - 30 * 86400;
     for (const k of Object.keys(encerradas)) if (encerradas[k] < limite) delete encerradas[k];
     try { localStorage.setItem(CHAVE_ENC, JSON.stringify(encerradas)); } catch (_) {}
   }
-  // Encerrada = você encerrou e não chegou mensagem nova do cliente depois.
+  function naLista(chat, nome) {
+    const et = acharEtiqueta(nome);
+    return !!(et && ((chat && chat.labels) || []).map(String).includes(String(et.id)));
+  }
+  async function mudarLista(chat, nome, colocar) {
+    const col = etiquetas();
+    if (!col) return false;
+    let et = acharEtiqueta(nome);
+    if (!et && colocar) et = await criarEtiqueta(col, nome);
+    if (!et) return false;
+    try {
+      await col.addOrRemoveLabels([{ id: et.id, type: colocar ? 'add' : 'remove' }], [chat]);
+      return true;
+    } catch (err) {
+      console.warn(TAG, 'mudar lista falhou', nome, err);
+      return false;
+    }
+  }
+  const reabrindo = new Set();
+  // Uma vez só: manda para a lista "Encerradas" o que foi encerrado antes, só neste computador.
+  let migrado = localStorage.getItem('vxEncMigrado') === '1';
+  let migrando = false;
+  async function migrar(conversas) {
+    if (migrado || migrando || !cfg.espera) return;
+    const lista = acharEtiqueta(LISTA_ENC);
+    if (!lista) return;
+    migrando = true;
+    try {
+      const col = etiquetas();
+      const mandar = conversas.filter((c) => {
+        const id = idDe(c);
+        if (!id || encerradas[id] === undefined || naLista(c, LISTA_ENC)) return false;
+        const m = ultimaMsg(c);
+        return !(m && m.id && !m.id.fromMe && (Number(m.t) || 0) > encerradas[id]);
+      });
+      if (mandar.length) await col.addOrRemoveLabels([{ id: lista.id, type: 'add' }], mandar);
+      console.log(TAG, 'encerradas enviadas para a lista:', mandar.length);
+      migrado = true;
+      localStorage.setItem('vxEncMigrado', '1');
+    } catch (err) {
+      console.warn(TAG, 'migrar encerradas falhou', err);
+    } finally {
+      migrando = false;
+    }
+  }
   function estaEncerrada(chat) {
     const id = idDe(chat);
-    const t = id && encerradas[id];
-    if (!t) return false;
+    if (!id) return false;
     const m = ultimaMsg(chat);
-    return !m || (Number(m.t) || 0) <= t;
+    const tUltima = Number(m && m.t) || 0;
+    const compartilhada = naLista(chat, LISTA_ENC);
+    if (compartilhada && encerradas[id] === undefined) {
+      // Um colega encerrou: guarda a última mensagem que existia nesse momento.
+      encerradas[id] = tUltima;
+      salvarEnc();
+    }
+    const t = encerradas[id];
+    if (t === undefined) return false;
+    const chegouNova = m && m.id && !m.id.fromMe && tUltima > t;
+    if (!chegouNova) {
+      if (compartilhada) return true;
+      const lista = acharEtiqueta(LISTA_ENC);
+      if (!lista) return true; // sem a lista no WhatsApp: vale só neste computador
+      if (!migrado) return true; // ainda vai mandar para a lista (veja migrar())
+      // Está fora da lista: alguém reabriu em outro computador.
+      delete encerradas[id];
+      salvarEnc();
+      return false;
+    }
+    // O cliente mandou mensagem nova: reabre para todos.
+    delete encerradas[id];
+    salvarEnc();
+    if (compartilhada && !reabrindo.has(id)) {
+      reabrindo.add(id);
+      mudarLista(chat, LISTA_ENC, false).finally(() => reabrindo.delete(id));
+    }
+    return false;
   }
-  function alternarEncerrar(chat) {
+  async function alternarEncerrar(chat) {
     const id = idDe(chat);
     if (!id) return;
-    if (estaEncerrada(chat)) delete encerradas[id];
-    else {
-      const m = ultimaMsg(chat);
-      encerradas[id] = Math.max(Number(m && m.t) || 0, Math.floor(Date.now() / 1000));
+    if (estaEncerrada(chat)) {
+      delete encerradas[id];
+      salvarEnc();
+      await mudarLista(chat, LISTA_ENC, false);
+      return;
     }
+    const m = ultimaMsg(chat);
+    encerradas[id] = Number(m && m.t) || Math.floor(Date.now() / 1000);
     salvarEnc();
+    const ok = await mudarLista(chat, LISTA_ENC, true);
+    if (!ok) {
+      alert(
+        'Encerrei só no seu computador. Para os colegas verem também:\n\n' +
+        '1. Em cima da lista de conversas, clique no "+" (do lado de Grupos).\n' +
+        '2. Crie uma lista com o nome exato: ' + LISTA_ENC + '\n' +
+        '3. Pode deixar vazia e salvar.\n\n' +
+        'Depois clique em Encerrar de novo.'
+      );
+    }
   }
 
   // ---------- 3) Tempo de espera + quem atende, na lista ----------
@@ -548,6 +633,22 @@
     const txt = String(m.body || m.caption || '');
     return txt.startsWith(p);
   }
+  let tituloGuardado = null;
+  function tituloWhatsApp(lado) {
+    if (tituloGuardado && document.contains(tituloGuardado) && tituloGuardado.offsetWidth) return tituloGuardado;
+    tituloGuardado = null;
+    const ladoR = lado.getBoundingClientRect();
+    for (const el of document.querySelectorAll('h1, header span, header div')) {
+      if (el.children.length || (el.textContent || '').trim() !== 'WhatsApp') continue;
+      const er = el.getBoundingClientRect();
+      // Tem que estar na coluna da esquerda, acima da lista.
+      if (er.width && er.left >= ladoR.left - 5 && er.right <= ladoR.right + 5 && er.top < ladoR.top + 120) {
+        tituloGuardado = el;
+        break;
+      }
+    }
+    return tituloGuardado;
+  }
   function resumo(conversas) {
     const lado = document.getElementById('side');
     let r = document.querySelector('.vxResumo');
@@ -582,16 +683,23 @@
       r.className = 'vxResumo';
       document.body.appendChild(r);
     }
-    // Fica preso ao pé da coluna da esquerda, acima do aviso "Baixar o WhatsApp".
-    const caixa = lado.getBoundingClientRect();
-    r.style.left = (caixa.left + 12) + 'px';
-    r.style.top = (caixa.bottom - 92) + 'px';
-    const voce = cfg.assinatura && cfg.nome ? ' (você ' + meus.size + ')' : '';
-    const t = 'Hoje: ' + ids.size + ' respondidas' + voce + ' · ' + esperando + ' esperando';
+    // Fica do lado do título "WhatsApp", em cima da lista.
+    const titulo = tituloWhatsApp(lado);
+    if (titulo) {
+      const tr = titulo.getBoundingClientRect();
+      r.style.left = (tr.right + 12) + 'px';
+      r.style.top = (tr.top + tr.height / 2 - 11) + 'px';
+    } else {
+      const caixa = lado.getBoundingClientRect();
+      r.style.left = (caixa.left + 12) + 'px';
+      r.style.top = (caixa.bottom - 92) + 'px';
+    }
+    const voce = cfg.assinatura && cfg.nome ? ' · você ' + meus.size : '';
+    const t = 'Hoje ✔ ' + ids.size + voce + ' · ⏳ ' + esperando;
     if (r.textContent !== t) r.textContent = t;
-    r.title = 'Respondidas: conversas em que a conta mandou mensagem hoje (você ou colegas).\n' +
+    r.title = '✔ Respondidas hoje: conversas em que a conta mandou mensagem (você ou colegas).\n' +
       'Você: conversas com mensagem sua (pela assinatura).\n' +
-      'Esperando: a última mensagem é do cliente, chegou hoje e não foi encerrada.';
+      '⏳ Esperando: a última mensagem é do cliente, chegou hoje e não foi encerrada.';
   }
 
   // ---------- Laço principal ----------
@@ -607,6 +715,7 @@
       botoesTopo();
       esconder();
       resumo(conversas);
+      migrar(conversas);
     } catch (err) {
       console.warn(TAG, err);
     }
