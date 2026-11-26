@@ -80,7 +80,7 @@
       background:#2a3942; color:#aebac1; font-family:inherit; white-space:nowrap; }
     .vxChip.amarelo { background:#f7c948; color:#111b21; }
     .vxChip.vermelho { background:#f15c6d; color:#111b21; }
-    .vxResumo { position:absolute; right:12px; bottom:10px; z-index:50; cursor:help;
+    .vxResumo { position:fixed; z-index:9999; cursor:help;
       background:#202c33; color:#e9edef; font-size:12px; padding:4px 10px; border-radius:12px;
       box-shadow:0 1px 3px rgba(11,20,26,.4); font-family:inherit; }
     .vxTopo { position:absolute; right:250px; top:50%; transform:translateY(-50%); z-index:50;
@@ -537,43 +537,60 @@
     const d = new Date();
     return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
   }
-  let dia = { data: hojeTexto(), ids: [] };
+  let dia = { data: hojeTexto(), ids: [], meus: [] };
   try {
     const s = JSON.parse(localStorage.getItem(CHAVE_DIA) || 'null');
-    if (s && s.data === dia.data && Array.isArray(s.ids)) dia = s;
+    if (s && s.data === dia.data && Array.isArray(s.ids)) dia = { data: s.data, ids: s.ids, meus: s.meus || [] };
   } catch (_) {}
+  function ehMinha(m) {
+    if (!cfg.nome) return false;
+    const p = '*' + cfg.nome + ':*';
+    const txt = String(m.body || m.caption || '');
+    return txt.startsWith(p);
+  }
   function resumo(conversas) {
     const lado = document.getElementById('side');
     let r = document.querySelector('.vxResumo');
     if (!cfg.resumo || !lado) { if (r) r.remove(); return; }
-    if (dia.data !== hojeTexto()) dia = { data: hojeTexto(), ids: [] }; // virou o dia
+    if (dia.data !== hojeTexto()) dia = { data: hojeTexto(), ids: [], meus: [] }; // virou o dia
     const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
     const desde = hoje.getTime() / 1000;
     const ids = new Set(dia.ids);
-    const antes = ids.size;
+    const meus = new Set(dia.meus);
+    const antes = ids.size + meus.size;
     let esperando = 0;
     for (const c of conversas) {
-      const l = mensagens(c);
       const id = idDe(c);
-      if (id && l.some((m) => m && m.id && m.id.fromMe && Number(m.t) >= desde)) ids.add(id);
+      if (!id) continue;
+      for (const m of mensagens(c)) {
+        if (!m || !m.id || !m.id.fromMe || Number(m.t) < desde) continue;
+        ids.add(id);
+        if (ehMinha(m)) meus.add(id);
+      }
       if (minutosEsperando(c) !== null) {
         const u = ultimaMsg(c);
         if (u && Number(u.t) >= desde) esperando++;
       }
     }
-    if (ids.size !== antes) {
+    if (ids.size + meus.size !== antes) {
       dia.ids = Array.from(ids);
+      dia.meus = Array.from(meus);
       try { localStorage.setItem(CHAVE_DIA, JSON.stringify(dia)); } catch (_) {}
     }
     if (!r) {
       r = document.createElement('div');
       r.className = 'vxResumo';
-      if (getComputedStyle(lado).position === 'static') lado.style.position = 'relative';
-      lado.appendChild(r);
+      document.body.appendChild(r);
     }
-    const t = 'Hoje: ' + ids.size + ' respondidas · ' + esperando + ' esperando';
+    // Fica preso ao pé da coluna da esquerda, acima do aviso "Baixar o WhatsApp".
+    const caixa = lado.getBoundingClientRect();
+    r.style.left = (caixa.left + 12) + 'px';
+    r.style.top = (caixa.bottom - 92) + 'px';
+    const voce = cfg.assinatura && cfg.nome ? ' (você ' + meus.size + ')' : '';
+    const t = 'Hoje: ' + ids.size + ' respondidas' + voce + ' · ' + esperando + ' esperando';
     if (r.textContent !== t) r.textContent = t;
     r.title = 'Respondidas: conversas em que a conta mandou mensagem hoje (você ou colegas).\n' +
+      'Você: conversas com mensagem sua (pela assinatura).\n' +
       'Esperando: a última mensagem é do cliente, chegou hoje e não foi encerrada.';
   }
 
