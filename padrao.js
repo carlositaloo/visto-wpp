@@ -5,6 +5,7 @@ var VISTO_PADRAO = {
   assinatura: false,
   nome: '',
   assumir: false,
+  retorno: false,
   espera: false,
   esperaAmarelo: 15,
   esperaVermelho: 60,

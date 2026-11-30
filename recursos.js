@@ -80,6 +80,8 @@
       background:#2a3942; color:#aebac1; font-family:inherit; white-space:nowrap; }
     .vxChip.amarelo { background:#f7c948; color:#111b21; }
     .vxChip.vermelho { background:#f15c6d; color:#111b21; }
+    .vxChip.roxo { background:#a78bfa; color:#111b21; }
+    .vxBotao.retorno { background:#a78bfa; color:#111b21; }
     .vxResumo { position:fixed; z-index:9999; cursor:help;
       background:#202c33; color:#e9edef; font-size:12px; padding:4px 10px; border-radius:12px;
       box-shadow:0 1px 3px rgba(11,20,26,.4); font-family:inherit; }
@@ -300,7 +302,7 @@
     botaoLida();
     const header = document.querySelector('#main header');
     const chat = header && chatAberto();
-    if (!chat || (!cfg.assumir && !cfg.espera)) {
+    if (!chat || (!cfg.assumir && !cfg.espera && !cfg.retorno)) {
       const c = document.querySelector('.vxTopo');
       if (c) c.remove();
       return;
@@ -320,6 +322,54 @@
       b.title = meu ? 'Clique para soltar a conversa' : quem ? 'Outra pessoa já assumiu' : 'Põe a etiqueta com seu nome';
       b.disabled = !!quem && !meu;
     } else tirar(caixa, 'vxAssumir');
+
+    // Dar retorno: põe na lista "Dar retorno" (todos da equipe veem).
+    if (cfg.retorno) {
+      const b = botaoNa(caixa, 'vxRetorno', (c) => alternarRetorno(c));
+      const esta = naLista(chat, LISTA_RET);
+      const texto = esta ? 'Dar retorno ✕' : 'Dar retorno';
+      if (b.textContent !== texto) b.textContent = texto;
+      b.classList.toggle('retorno', esta);
+      b.title = esta
+        ? 'Já está esperando retorno. Clique quando já deu a resposta.'
+        : 'Passou para o analista? Marque para lembrar de dar a resposta.';
+    } else tirar(caixa, 'vxRetorno');
+  }
+
+  // ---------- Dar retorno ----------
+  // Conversa que depende de outra pessoa (ex.: analista), mas a gente tem que responder.
+  const LISTA_RET = 'Dar retorno';
+  const CHAVE_RET = 'vxRetornoDesde';
+  let retornoDesde = {};
+  try { retornoDesde = JSON.parse(localStorage.getItem(CHAVE_RET) || '{}') || {}; } catch (_) {}
+  function salvarRet() {
+    try { localStorage.setItem(CHAVE_RET, JSON.stringify(retornoDesde)); } catch (_) {}
+  }
+  async function alternarRetorno(chat) {
+    const id = idDe(chat);
+    if (!id) return;
+    const esta = naLista(chat, LISTA_RET);
+    const ok = await mudarLista(chat, LISTA_RET, !esta);
+    if (!ok) {
+      alert(
+        'Não consegui criar a lista sozinho.\n\n' +
+        '1. Em cima da lista de conversas, clique no "+" (do lado de Grupos).\n' +
+        '2. Crie uma lista com o nome exato: ' + LISTA_RET + '\n' +
+        '3. Pode deixar vazia e salvar.\n\n' +
+        'Depois clique em Dar retorno de novo.'
+      );
+      return;
+    }
+    if (esta) delete retornoDesde[id];
+    else retornoDesde[id] = Math.floor(Date.now() / 1000);
+    salvarRet();
+  }
+  function textoRetorno(chat) {
+    if (!naLista(chat, LISTA_RET)) return null;
+    const id = idDe(chat);
+    if (id && !retornoDesde[id]) { retornoDesde[id] = Math.floor(Date.now() / 1000); salvarRet(); }
+    const min = Math.max(0, Math.floor((Date.now() / 1000 - (retornoDesde[id] || 0)) / 60));
+    return '🔁 retorno ' + textoTempo(min);
   }
 
   // ---------- Encerradas ----------
@@ -471,6 +521,10 @@
       let chip = linha.querySelector('.vxChip');
       const partes = [];
       let cor = '';
+      if (chat && cfg.retorno) {
+        const r = textoRetorno(chat);
+        if (r) { partes.push(r); if (!cor) cor = 'roxo'; }
+      }
       if (chat && cfg.assumir) {
         const quem = quemAtende(chat);
         if (quem) partes.push('👤 ' + (quem === cfg.nome ? 'você' : quem));
@@ -733,7 +787,7 @@
       if (!assinaturaOk && tentativas < 120) { tentativas++; assinaturaOk = instalarAssinatura(); }
       const conversas = todasConversas();
       const porTitulo = new Map();
-      if (cfg.espera || cfg.assumir) for (const c of conversas) { const t = tituloDe(c); if (t) porTitulo.set(t, c); }
+      if (cfg.espera || cfg.assumir || cfg.retorno) for (const c of conversas) { const t = tituloDe(c); if (t) porTitulo.set(t, c); }
       pintarLista(porTitulo);
       botoesTopo();
       esconder();
