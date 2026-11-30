@@ -6,6 +6,7 @@ var VISTO_PADRAO = {
   nome: '',
   assumir: false,
   retorno: true,
+  analisar: true,
   espera: false,
   esperaAmarelo: 15,
   esperaVermelho: 60,

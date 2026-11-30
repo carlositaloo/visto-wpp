@@ -80,8 +80,10 @@
       background:#2a3942; color:#aebac1; font-family:inherit; white-space:nowrap; }
     .vxChip.amarelo { background:#f7c948; color:#111b21; }
     .vxChip.vermelho { background:#f15c6d; color:#111b21; }
-    .vxChip.roxo { background:#a78bfa; color:#111b21; }
+    .vxChip.retorno { background:#a78bfa; color:#111b21; }
     .vxBotao.retorno { background:#a78bfa; color:#111b21; }
+    .vxChip.analisar { background:#53bdeb; color:#111b21; }
+    .vxBotao.analisar { background:#53bdeb; color:#111b21; }
     .vxResumo { position:fixed; z-index:9999; cursor:help;
       background:#202c33; color:#e9edef; font-size:12px; padding:4px 10px; border-radius:12px;
       box-shadow:0 1px 3px rgba(11,20,26,.4); font-family:inherit; }
@@ -302,7 +304,7 @@
     botaoLida();
     const header = document.querySelector('#main header');
     const chat = header && chatAberto();
-    if (!chat || (!cfg.assumir && !cfg.espera && !cfg.retorno)) {
+    if (!chat || (!cfg.assumir && !cfg.espera && !cfg.retorno && !cfg.analisar)) {
       const c = document.querySelector('.vxTopo');
       if (c) c.remove();
       return;
@@ -323,53 +325,69 @@
       b.disabled = !!quem && !meu;
     } else tirar(caixa, 'vxAssumir');
 
-    // Dar retorno: põe na lista "Dar retorno" (todos da equipe veem).
-    if (cfg.retorno) {
-      const b = botaoNa(caixa, 'vxRetorno', (c) => alternarRetorno(c));
-      const esta = naLista(chat, LISTA_RET);
-      const texto = esta ? 'Dar retorno ✕' : 'Dar retorno';
-      if (b.textContent !== texto) b.textContent = texto;
-      b.classList.toggle('retorno', esta);
-      b.title = esta
-        ? 'Já está esperando retorno. Clique quando já deu a resposta.'
-        : 'Passou para o analista? Marque para lembrar de dar a resposta.';
-    } else tirar(caixa, 'vxRetorno');
+    // Categorias (Dar retorno, Analisar): cada uma põe numa lista que todos da equipe veem.
+    for (const cat of CATEGORIAS) {
+      if (cfg[cat.chave]) {
+        const b = botaoNa(caixa, cat.classe, (c) => alternarCategoria(cat, c));
+        const esta = naLista(chat, cat.lista);
+        const texto = esta ? cat.lista + ' ✕' : cat.lista;
+        if (b.textContent !== texto) b.textContent = texto;
+        b.classList.toggle(cat.cor, esta);
+        b.title = esta ? cat.dicaTirar : cat.dicaPor;
+      } else tirar(caixa, cat.classe);
+    }
   }
 
-  // ---------- Dar retorno ----------
-  // Conversa que depende de outra pessoa (ex.: analista), mas a gente tem que responder.
-  const LISTA_RET = 'Dar retorno';
-  const CHAVE_RET = 'vxRetornoDesde';
-  let retornoDesde = {};
-  try { retornoDesde = JSON.parse(localStorage.getItem(CHAVE_RET) || '{}') || {}; } catch (_) {}
-  function salvarRet() {
-    try { localStorage.setItem(CHAVE_RET, JSON.stringify(retornoDesde)); } catch (_) {}
+  // ---------- Categorias ----------
+  const CATEGORIAS = [
+    {
+      chave: 'retorno', lista: 'Dar retorno', classe: 'vxRetorno', cor: 'retorno', icone: '🔁 retorno',
+      dicaPor: 'Passou para o analista? Marque para lembrar de dar a resposta.',
+      dicaTirar: 'Já está esperando retorno. Clique quando já deu a resposta.',
+    },
+    {
+      chave: 'analisar', lista: 'Analisar', classe: 'vxAnalisar', cor: 'analisar', icone: '🔍 analisar',
+      dicaPor: 'Caso para olhar com calma depois.',
+      dicaTirar: 'Já está para analisar. Clique quando terminar.',
+    },
+  ];
+  const CHAVE_CAT = 'vxCategoriaDesde';
+  let catDesde = {}; // 'lista|id' -> segundos
+  try {
+    catDesde = JSON.parse(localStorage.getItem(CHAVE_CAT) || '{}') || {};
+    // Traz o que foi salvo na versão antiga do Dar retorno.
+    const velho = JSON.parse(localStorage.getItem('vxRetornoDesde') || '{}') || {};
+    for (const k of Object.keys(velho)) if (!catDesde['Dar retorno|' + k]) catDesde['Dar retorno|' + k] = velho[k];
+  } catch (_) {}
+  function salvarCat() {
+    try { localStorage.setItem(CHAVE_CAT, JSON.stringify(catDesde)); } catch (_) {}
   }
-  async function alternarRetorno(chat) {
+  async function alternarCategoria(cat, chat) {
     const id = idDe(chat);
     if (!id) return;
-    const esta = naLista(chat, LISTA_RET);
-    const ok = await mudarLista(chat, LISTA_RET, !esta);
+    const esta = naLista(chat, cat.lista);
+    const ok = await mudarLista(chat, cat.lista, !esta);
     if (!ok) {
       alert(
         'Não consegui criar a lista sozinho.\n\n' +
         '1. Em cima da lista de conversas, clique no "+" (do lado de Grupos).\n' +
-        '2. Crie uma lista com o nome exato: ' + LISTA_RET + '\n' +
+        '2. Crie uma lista com o nome exato: ' + cat.lista + '\n' +
         '3. Pode deixar vazia e salvar.\n\n' +
-        'Depois clique em Dar retorno de novo.'
+        'Depois clique em ' + cat.lista + ' de novo.'
       );
       return;
     }
-    if (esta) delete retornoDesde[id];
-    else retornoDesde[id] = Math.floor(Date.now() / 1000);
-    salvarRet();
+    const k = cat.lista + '|' + id;
+    if (esta) delete catDesde[k];
+    else catDesde[k] = Math.floor(Date.now() / 1000);
+    salvarCat();
   }
-  function textoRetorno(chat) {
-    if (!naLista(chat, LISTA_RET)) return null;
-    const id = idDe(chat);
-    if (id && !retornoDesde[id]) { retornoDesde[id] = Math.floor(Date.now() / 1000); salvarRet(); }
-    const min = Math.max(0, Math.floor((Date.now() / 1000 - (retornoDesde[id] || 0)) / 60));
-    return '🔁 retorno ' + textoTempo(min);
+  function textoCategoria(cat, chat) {
+    if (!naLista(chat, cat.lista)) return null;
+    const k = cat.lista + '|' + idDe(chat);
+    if (!catDesde[k]) { catDesde[k] = Math.floor(Date.now() / 1000); salvarCat(); }
+    const min = Math.max(0, Math.floor((Date.now() / 1000 - catDesde[k]) / 60));
+    return cat.icone + ' ' + textoTempo(min);
   }
 
   // ---------- Encerradas ----------
@@ -521,9 +539,10 @@
       let chip = linha.querySelector('.vxChip');
       const partes = [];
       let cor = '';
-      if (chat && cfg.retorno) {
-        const r = textoRetorno(chat);
-        if (r) { partes.push(r); if (!cor) cor = 'roxo'; }
+      for (const cat of CATEGORIAS) {
+        if (!chat || !cfg[cat.chave]) continue;
+        const r = textoCategoria(cat, chat);
+        if (r) { partes.push(r); if (!cor) cor = cat.cor; }
       }
       if (chat && cfg.assumir) {
         const quem = quemAtende(chat);
@@ -790,7 +809,7 @@
       if (!assinaturaOk && tentativas < 120) { tentativas++; assinaturaOk = instalarAssinatura(); }
       const conversas = todasConversas();
       const porTitulo = new Map();
-      if (cfg.espera || cfg.assumir || cfg.retorno) for (const c of conversas) { const t = tituloDe(c); if (t) porTitulo.set(t, c); }
+      if (cfg.espera || cfg.assumir || cfg.retorno || cfg.analisar) for (const c of conversas) { const t = tituloDe(c); if (t) porTitulo.set(t, c); }
       pintarLista(porTitulo);
       botoesTopo();
       esconder();
