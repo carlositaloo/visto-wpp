@@ -442,7 +442,23 @@
   }
 
   let avisouDebug = false;
+  // Todas as conversas por nome, para achar o número de não lidas de cada linha.
+  let todosPorTitulo = new Map();
+  function atualizarTodos() {
+    const m = new Map();
+    try {
+      const mod = pegarModulo('WAWebChatCollection');
+      const col = mod && (mod.ChatCollection || mod.default);
+      const lista = col && (col.getModelsArray ? col.getModelsArray() : col.models);
+      for (const c of lista || []) {
+        const t = limpar(tituloDaConversa(c));
+        if (t) m.set(t, c);
+      }
+    } catch (_) {}
+    todosPorTitulo = m;
+  }
   function pintarLista(titulos) {
+    atualizarTodos();
     const lado = document.getElementById('pane-side');
     if (!lado) return;
     const linhas = linhasDaLista(lado);
@@ -484,7 +500,30 @@
           selo.style.removeProperty('color');
           delete selo.dataset.vistoExt;
         }
-        if (ponto) ponto.remove();
+        // Mensagem nova e o WhatsApp não desenhou a bolinha verde? Desenha uma igual.
+        let qtdVerde = 0;
+        if (!selo) {
+          for (const n of nomesDaLinha(linha)) {
+            const c = todosPorTitulo.get(n);
+            if (c) { qtdVerde = Math.max(Number(c.unreadCount) || 0, ligado ? pendentes(c) : 0); break; }
+          }
+        }
+        if (qtdVerde > 0) {
+          if (!ponto) {
+            ponto = document.createElement('span');
+            ponto.className = 'vistoExtPonto';
+            if (getComputedStyle(linha).position === 'static') linha.style.position = 'relative';
+            linha.appendChild(ponto);
+          }
+          const fixada = !!linha.querySelector('[data-icon*="pin"]');
+          ponto.title = qtdVerde + ' mensagem(ns) não lida(s)';
+          if (ponto.textContent !== String(qtdVerde)) ponto.textContent = String(qtdVerde);
+          ponto.style.cssText =
+            'position:absolute;right:' + (fixada ? 42 : 16) + 'px;bottom:14px;' +
+            'min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:10px;' +
+            'background:#25d366;color:#111b21;font-size:12px;font-weight:600;line-height:20px;' +
+            'text-align:center;z-index:5;pointer-events:none;font-family:inherit';
+        } else if (ponto) ponto.remove();
       }
     }
     // A conversa pode estar fora da tela (rolagem ou filtro). Isso é normal, não avisa nada.
@@ -493,8 +532,25 @@
     }
   }
 
-  // Para eu investigar: digite vistoExtDebug() no Console.
-  window.vistoExtDebug = () => {
+  // Para eu investigar: digite vistoExtDebug('parte do nome') no Console.
+  window.vistoExtDebug = (busca) => {
+    if (busca) {
+      atualizarTodos();
+      const b = String(busca).replace(/\D/g, '') || String(busca).toLowerCase();
+      const out = [];
+      for (const [t, c] of todosPorTitulo) {
+        if (!t.replace(/\D/g, '').includes(b) && !t.toLowerCase().includes(b)) continue;
+        const u = ultimaMsgReal(c);
+        out.push({
+          titulo: t, naoLidasWpp: c.unreadCount, marcadaNaoLida: c.markedUnread,
+          pendentes: pendentes(c), segurado: segurados.has(idDaConversa(c)),
+          respondida: jaRespondida(c), ultimaMinha: !!(u && u.id && u.id.fromMe),
+          tConversa: c.t, tUltima: u && u.t,
+          campoProprio: Object.prototype.hasOwnProperty.call(c, 'unreadCount'),
+        });
+      }
+      return out;
+    }
     const lado = document.getElementById('pane-side');
     const linhas = lado ? linhasDaLista(lado) : [];
     return {
