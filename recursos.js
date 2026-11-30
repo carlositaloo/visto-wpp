@@ -83,6 +83,10 @@
     .vxResumo { position:fixed; z-index:9999; cursor:help;
       background:#202c33; color:#e9edef; font-size:12px; padding:4px 10px; border-radius:12px;
       box-shadow:0 1px 3px rgba(11,20,26,.4); font-family:inherit; }
+    .vxLida { position:absolute; right:16px; bottom:70px; z-index:999; border:0; border-radius:12px;
+      padding:3px 10px; cursor:pointer; font-weight:600; font-size:11.5px; font-family:inherit;
+      background:#00a884; color:#111b21; box-shadow:0 1px 3px rgba(11,20,26,.4); opacity:.9; }
+    .vxLida:hover { background:#06cf9c; opacity:1; }
     .vxTopo { position:absolute; right:250px; top:50%; transform:translateY(-50%); z-index:50;
       display:flex; gap:6px; }
     .vxBotao { border:0; border-radius:12px; padding:3px 10px; font-size:11.5px; font-weight:600;
@@ -264,7 +268,36 @@
     const b = caixa && caixa.querySelector('.' + classe);
     if (b) b.remove();
   }
+  // Botão único "Marcar como lida": manda o visto e encerra a conversa (para o relógio).
+  function botaoLida() {
+    const main = document.getElementById('main');
+    let b = document.querySelector('.vxLida');
+    const chat = main && chatAberto();
+    const id = chat && idDe(chat);
+    const ve = window.vistoExt;
+    const segurada = !!(id && ve && cfg.visto !== false && ve.segurado(id));
+    const esperando = !!(chat && cfg.espera && minutosEsperando(chat) !== null);
+    if (!segurada && !esperando) { if (b) b.remove(); return; }
+    if (!b || !main.contains(b)) {
+      if (b) b.remove();
+      b = document.createElement('button');
+      b.className = 'vxLida';
+      b.textContent = 'Marcar como lida';
+      b.title = 'Manda o visto e encerra a conversa (para o relógio).';
+      b.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const c = chatAberto();
+        if (!c) return;
+        b.remove();
+        try { if (window.vistoExt) window.vistoExt.liberar(c); } catch (_) {}
+        if (cfg.espera && !estaEncerrada(c)) await alternarEncerrar(c);
+      });
+      if (getComputedStyle(main).position === 'static') main.style.position = 'relative';
+      main.appendChild(b);
+    }
+  }
   function botoesTopo() {
+    botaoLida();
     const header = document.querySelector('#main header');
     const chat = header && chatAberto();
     if (!chat || (!cfg.assumir && !cfg.espera)) {
@@ -274,18 +307,8 @@
     }
     const caixa = caixaTopo(header);
 
-    // Encerrar: para o relógio de espera (ex.: o cliente só disse "obrigado").
-    if (cfg.espera) {
-      const fechada = estaEncerrada(chat);
-      const esperando = fechada || minutosEsperando(chat) !== null;
-      if (esperando) {
-        const b = botaoNa(caixa, 'vxEncerrar', (c) => alternarEncerrar(c));
-        const t = fechada ? 'Encerrada ✕' : 'Encerrar';
-        if (b.textContent !== t) b.textContent = t;
-        b.classList.toggle('meu', fechada);
-        b.title = fechada ? 'Clique para voltar a contar o tempo' : 'Para de contar o tempo de espera desta conversa';
-      } else tirar(caixa, 'vxEncerrar');
-    } else tirar(caixa, 'vxEncerrar');
+    // O "Encerrar" virou o botão "Marcar como lida" (embaixo), que faz as duas coisas.
+    tirar(caixa, 'vxEncerrar');
 
     if (cfg.assumir) {
       const b = botaoNa(caixa, 'vxAssumir', (c) => alternarAssumir(c));

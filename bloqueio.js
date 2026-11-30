@@ -88,6 +88,49 @@
   // O WhatsApp zera esse número ao abrir, então olhamos antes
   // e depois devolvemos o número, para o contador não sumir.
   const naoLidasAntes = new Map(); // id -> { n, t }
+
+  // ---- Quantas mensagens do cliente ainda não foram vistas ----
+  // Não confia só no número do WhatsApp (ele zera ao abrir a conversa).
+  // vistoAte = horário da última mensagem do cliente que já foi vista.
+  const vistoAte = new Map(); // id -> segundos
+  function msgsReais(chat) {
+    try {
+      const l = chat.msgs && (chat.msgs.getModelsArray ? chat.msgs.getModelsArray() : chat.msgs.models);
+      return (l || []).filter((m) => m && m.id && !/notification|gp2|e2e|revoked/.test(String(m.type || '')));
+    } catch (_) { return []; }
+  }
+  // Mensagens do cliente depois da última resposta da conta.
+  function recebidasSemResposta(chat) {
+    const l = msgsReais(chat);
+    const fora = [];
+    for (let i = l.length - 1; i >= 0; i--) {
+      if (l[i].id.fromMe) break;
+      fora.unshift(l[i]);
+    }
+    return fora;
+  }
+  function iniciarVisto(chat, id) {
+    if (vistoAte.has(id)) return;
+    const fora = recebidasSemResposta(chat);
+    const n = Number(chat.unreadCount) || 0;
+    if (!fora.length) { vistoAte.set(id, Number((msgsReais(chat).slice(-1)[0] || {}).t) || 0); return; }
+    // As últimas n mensagens do cliente são as não lidas.
+    const vistas = fora.length - Math.min(n, fora.length);
+    vistoAte.set(id, vistas > 0 ? Number(fora[vistas - 1].t) || 0 : 0);
+  }
+  function pendentes(chat) {
+    const id = idDaConversa(chat);
+    if (!id) return 0;
+    iniciarVisto(chat, id);
+    const ate = vistoAte.get(id) || 0;
+    return recebidasSemResposta(chat).filter((m) => (Number(m.t) || 0) > ate).length;
+  }
+  function marcarVisto(chat) {
+    const id = idDaConversa(chat);
+    if (!id) return;
+    vistoAte.set(id, Number((msgsReais(chat).slice(-1)[0] || {}).t) || Math.floor(Date.now() / 1000));
+  }
+
   function lerNaoLidas() {
     try {
       const m = pegarModulo('WAWebChatCollection');
@@ -98,21 +141,26 @@
       for (const c of lista) {
         const id = idDaConversa(c);
         if (!id) continue;
+        iniciarVisto(c, id);
         const n = Number(c.unreadCount) || 0;
         const seg = segurados.get(id);
-        if (seg) {
-          seg.chat = c;
-          // Você respondeu? Libera o visto (não depende do botão de enviar).
-          if (respondeuDepois(c, seg.desde)) {
-            liberar(c);
-            continue;
-          }
-          if (n > seg.qtd) seg.qtd = n;
-          // O WhatsApp zerou ao abrir: devolve o número certo.
-          if (ligado && n < seg.qtd) {
-            try { c.unreadCount = seg.qtd; } catch (_) {}
-          }
+        if (seg) seg.chat = c;
+
+        // Respondida (por você ou colega, de qualquer aparelho): tira de "Não lidas".
+        if (jaRespondida(c)) {
+          marcarVisto(c);
+          if (seg) { liberar(c); continue; }
+          if (n > 0) { try { c.unreadCount = 0; } catch (_) {} }
           continue;
+        }
+
+        const p = ligado ? pendentes(c) : 0;
+        if (seg) {
+          seg.qtd = Math.max(p, 1);
+        }
+        // O WhatsApp zerou ou não mostrou o número: devolve o número certo.
+        if (p > 0 && n < p && !estaLiberado(c)) {
+          try { c.unreadCount = p; } catch (_) {}
         }
         if (n > 0) naoLidasAntes.set(id, { n, t: agora });
         else {
@@ -165,12 +213,13 @@
     const id = idDaConversa(chat);
     if (!id) return;
     const antes = segurados.get(id);
-    // Só marca se a conversa tinha mensagem nova quando você abriu.
-    if (!antes && !tinhaNaoLida(chat, id)) return;
+    // Só marca se tem mensagem do cliente ainda não vista.
+    const p = pendentes(chat);
+    if (!antes && !p && !tinhaNaoLida(chat, id)) return;
     // Um colega já respondeu? Não segura nada.
     if (jaRespondida(chat)) return;
     const titulo = tituloDaConversa(chat);
-    const qtd = Math.max((antes && antes.qtd) || 0, qtdAntes(id), Number(chat.unreadCount) || 0, 1);
+    const qtd = Math.max(p, qtdAntes(id), Number(chat.unreadCount) || 0, 1);
     const desde = (antes && antes.desde) || Math.floor(Date.now() / 1000);
     segurados.set(id, { titulo: titulo || (antes && antes.titulo) || '', chat, qtd, desde });
     if (!avisados.has(id)) {
@@ -194,7 +243,11 @@
       originais[nomeFn] = original;
       return function (...args) {
         const chat = conversaDosArgs(args);
-        if (!ligado || estaLiberado(chat) || jaRespondida(chat)) {
+        // Nada novo do cliente (ou já respondida): deixa o WhatsApp marcar como lida.
+        const id0 = idDaConversa(chat);
+        const nada = jaRespondida(chat) || (!segurados.has(id0) && !pendentes(chat) && !tinhaNaoLida(chat, id0));
+        if (!ligado || estaLiberado(chat) || nada) {
+          if (chat) marcarVisto(chat);
           return original.apply(this, args);
         }
         const id = idDaConversa(chat);
@@ -245,6 +298,7 @@
     const guardadas = chamadasSeguradas.get(id) || {};
     chamadasSeguradas.delete(id);
     tirarSegurado(id);
+    marcarVisto(chat);
     console.log(TAG, 'liberando visto:', id);
 
     setTimeout(async () => {
@@ -267,6 +321,8 @@
       if (!okVisto) okVisto = await rodar('sendSeen', [{ chat: chat, afterAvailable: false }]);
       if (!okVisto) okVisto = await rodar('sendSeen', [chat, false]);
 
+      // Tira da aba "Não lidas" aqui também.
+      try { if (okVisto) { chat.unreadCount = 0; if (chat.markedUnread) chat.markedUnread = false; } } catch (_) {}
       console.log(TAG, 'resultado:', { recibo: okRecibo, lida: okVisto });
     }, 300);
   }
@@ -467,7 +523,14 @@
     try {
       const titulos = ligado ? titulosSegurados() : new Map();
       pintarLista(titulos);
-      mostrarBarra(titulos);
+      // O botão "Marcar como lida" agora fica no recursos.js (também encerra).
+      if (barra) { barra.remove(); barra = null; }
     } catch (_) {}
   }, 500);
+
+  // Para o recursos.js usar.
+  window.vistoExt = {
+    segurado: (id) => segurados.has(id),
+    liberar: (chat) => liberar(chat),
+  };
 })();
