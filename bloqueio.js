@@ -111,18 +111,24 @@
   }
   function iniciarVisto(chat, id) {
     if (vistoAte.has(id)) return;
+    const todas = msgsReais(chat);
+    if (!todas.length) return; // mensagens ainda não carregaram: espera
     const fora = recebidasSemResposta(chat);
     const n = Number(chat.unreadCount) || 0;
-    if (!fora.length) { vistoAte.set(id, Number((msgsReais(chat).slice(-1)[0] || {}).t) || 0); return; }
+    if (!fora.length) { vistoAte.set(id, Number(todas[todas.length - 1].t) || 0); return; }
     // As últimas n mensagens do cliente são as não lidas.
     const vistas = fora.length - Math.min(n, fora.length);
-    vistoAte.set(id, vistas > 0 ? Number(fora[vistas - 1].t) || 0 : 0);
+    vistoAte.set(id, vistas > 0 ? Number(fora[vistas - 1].t) || 0 : Number(fora[0].t) - 1);
   }
+  // Só conta mensagens que chegaram com o WhatsApp aberto, depois da extensão ligar.
+  // Assim nunca inventa número em conversa antiga.
+  const INICIO = Math.floor(Date.now() / 1000);
   function pendentes(chat) {
     const id = idDaConversa(chat);
     if (!id) return 0;
     iniciarVisto(chat, id);
-    const ate = vistoAte.get(id) || 0;
+    if (!vistoAte.has(id)) return 0;
+    const ate = Math.max(vistoAte.get(id) || 0, INICIO);
     return recebidasSemResposta(chat).filter((m) => (Number(m.t) || 0) > ate).length;
   }
   function marcarVisto(chat) {
@@ -156,11 +162,12 @@
 
         const p = ligado ? pendentes(c) : 0;
         if (seg) {
-          seg.qtd = Math.max(p, 1);
+          seg.qtd = Math.max(seg.qtd || 1, p, 1);
         }
         // O WhatsApp zerou ou não mostrou o número: devolve o número certo.
-        if (p > 0 && n < p && !estaLiberado(c)) {
-          try { c.unreadCount = p; } catch (_) {}
+        const certo = seg ? seg.qtd : p;
+        if (certo > 0 && n < certo && !estaLiberado(c)) {
+          try { c.unreadCount = certo; } catch (_) {}
         }
         if (n > 0) naoLidasAntes.set(id, { n, t: agora });
         else {
