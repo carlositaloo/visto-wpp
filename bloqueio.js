@@ -156,7 +156,6 @@
         if (jaRespondida(c)) {
           marcarVisto(c);
           if (seg) { liberar(c); continue; }
-          if (n > 0) { try { c.unreadCount = 0; } catch (_) {} }
           continue;
         }
 
@@ -167,7 +166,7 @@
         // O WhatsApp zerou ou não mostrou o número: devolve o número certo.
         const certo = seg ? seg.qtd : p;
         if (certo > 0 && n < certo && !estaLiberado(c)) {
-          try { c.unreadCount = certo; } catch (_) {}
+          porNaoLidas(c, certo);
         }
         if (n > 0) naoLidasAntes.set(id, { n, t: agora });
         else {
@@ -193,11 +192,30 @@
     return null;
   }
 
+  // Muda o número de não lidas pelo jeito do WhatsApp (set), para a bolinha verde redesenhar.
+  // Escrever direto "chat.unreadCount = x" escondia a bolinha das mensagens seguintes.
+  function porNaoLidas(chat, v) {
+    try {
+      if (typeof chat.set === 'function') {
+        const muda = { unreadCount: v };
+        if (v === 0 && chat.markedUnread) muda.markedUnread = false;
+        chat.set(muda);
+      } else {
+        chat.unreadCount = v;
+      }
+    } catch (_) {}
+  }
+
   // A última mensagem é da conta (sua ou de um colega, de qualquer aparelho)?
   // Então a conversa já foi respondida e não tem visto para segurar.
+  // Se o WhatsApp diz que há não lidas, ou a conversa mexeu depois da última
+  // mensagem carregada, chegou mensagem nova: não está respondida.
   function jaRespondida(chat) {
     const u = ultimaMsgReal(chat);
-    return !!(u && u.id && u.id.fromMe);
+    if (!(u && u.id && u.id.fromMe)) return false;
+    const tChat = Number(chat.t) || 0;
+    if (tChat > (Number(u.t) || 0)) return false;
+    return true;
   }
 
   // eslint-disable-next-line no-unused-vars
@@ -311,7 +329,7 @@
     setTimeout(async () => {
       // Devolve o número de não lidas, para o WhatsApp saber o que marcar.
       try {
-        if (info && info.qtd && !(Number(chat.unreadCount) > 0)) chat.unreadCount = info.qtd;
+        if (info && info.qtd && !(Number(chat.unreadCount) > 0)) porNaoLidas(chat, info.qtd);
       } catch (_) {}
 
       // 1) O recibo de leitura (tique azul) para a pessoa.
@@ -329,7 +347,7 @@
       if (!okVisto) okVisto = await rodar('sendSeen', [chat, false]);
 
       // Tira da aba "Não lidas" aqui também.
-      try { if (okVisto) { chat.unreadCount = 0; if (chat.markedUnread) chat.markedUnread = false; } } catch (_) {}
+      if (okVisto) porNaoLidas(chat, 0);
       console.log(TAG, 'resultado:', { recibo: okRecibo, lida: okVisto });
     }, 300);
   }
