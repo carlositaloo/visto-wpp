@@ -714,8 +714,11 @@
   function tituloWhatsApp(lado) {
     if (tituloGuardado && document.contains(tituloGuardado) && tituloGuardado.offsetWidth) return tituloGuardado;
     tituloGuardado = null;
+    // Procurar em todos os elementos pesa: tenta no máximo a cada 5 segundos.
+    if (Date.now() - (tituloWhatsApp.ultima || 0) < 5000) return null;
+    tituloWhatsApp.ultima = Date.now();
     const ladoR = lado.getBoundingClientRect();
-    for (const el of document.querySelectorAll('h1, header span, header div')) {
+    for (const el of document.querySelectorAll('h1, h2, header span, header div, span, div')) {
       if (el.children.length || (el.textContent || '').trim() !== 'WhatsApp') continue;
       const er = el.getBoundingClientRect();
       // Tem que estar na coluna da esquerda, acima da lista.
