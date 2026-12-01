@@ -7,6 +7,7 @@ var VISTO_PADRAO = {
   assumir: false,
   retorno: true,
   analisar: true,
+  notas: true,
   espera: false,
   esperaAmarelo: 15,
   esperaVermelho: 60,

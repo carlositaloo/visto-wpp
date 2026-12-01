@@ -84,6 +84,10 @@
     .vxBotao.retorno { background:#a78bfa; color:#111b21; }
     .vxChip.analisar { background:#53bdeb; color:#111b21; }
     .vxBotao.analisar { background:#53bdeb; color:#111b21; }
+    .vxBotao.nota { background:#f7c948; color:#111b21; }
+    .vxFaixaNota { position:absolute; left:50%; transform:translateX(-50%); z-index:60; max-width:70%;
+      background:#f7c948; color:#111b21; font-size:13px; padding:6px 12px; border-radius:8px;
+      box-shadow:0 1px 3px rgba(11,20,26,.4); cursor:pointer; white-space:pre-wrap; font-family:inherit; }
     .vxResumo { position:fixed; z-index:9999; cursor:help;
       background:#202c33; color:#e9edef; font-size:12px; padding:4px 10px; border-radius:12px;
       box-shadow:0 1px 3px rgba(11,20,26,.4); font-family:inherit; }
@@ -119,6 +123,8 @@
     return r ? r.texto : texto;
   }
   function assinar(texto) {
+    // Notas vão para a conversa "Você": não assina nem troca atalho.
+    if (typeof texto === 'string' && texto.startsWith(NOTA_TAG)) return texto;
     // Plano B das respostas prontas: se mandou só "/sair", troca pelo texto na hora de enviar.
     texto = expandirAtalho(texto);
     const p = prefixo();
@@ -304,7 +310,7 @@
     botaoLida();
     const header = document.querySelector('#main header');
     const chat = header && chatAberto();
-    if (!chat || (!cfg.assumir && !cfg.espera && !cfg.retorno && !cfg.analisar)) {
+    if (!chat || (!cfg.assumir && !cfg.espera && !cfg.retorno && !cfg.analisar && !cfg.notas)) {
       const c = document.querySelector('.vxTopo');
       if (c) c.remove();
       return;
@@ -336,6 +342,141 @@
         b.title = esta ? cat.dicaTirar : cat.dicaPor;
       } else tirar(caixa, cat.classe);
     }
+
+    // Nota: botão 📝 no topo da conversa.
+    if (cfg.notas && !ehConversaVoce(chat)) {
+      const b = botaoNa(caixa, 'vxNota', (c) => editarNota(c));
+      const tem = !!notaDe(chat);
+      const texto = tem ? '📝 Nota' : '📝 + Nota';
+      if (b.textContent !== texto) b.textContent = texto;
+      b.classList.toggle('nota', tem);
+      b.title = tem ? 'Editar a nota desta pessoa' : 'Criar uma nota sobre esta pessoa (ela não vê)';
+    } else tirar(caixa, 'vxNota');
+  }
+
+  // ---------- Notas ----------
+  // Ficam como mensagens na conversa "Você" (a conta com ela mesma).
+  // Todos os aparelhos da conta veem. O cliente nunca vê.
+  // Formato:  📝 NOTA <id da conversa>
+  //           <texto>
+  const NOTA_TAG = '📝 NOTA ';
+  const NOTA_APAGADA = '(nota apagada)';
+  const CHAVE_NOTAS = 'vxNotas';
+  let notas = {}; // id -> { texto, t }
+  try { notas = JSON.parse(localStorage.getItem(CHAVE_NOTAS) || '{}') || {}; } catch (_) {}
+  function salvarNotas() {
+    try { localStorage.setItem(CHAVE_NOTAS, JSON.stringify(notas)); } catch (_) {}
+  }
+  function meuId() {
+    for (const nome of ['WAWebUserPrefsMeUser', 'WAWebMeUser']) {
+      const m = mod(nome);
+      if (!m) continue;
+      for (const f of ['getMaybeMeUser', 'getMeUser', 'getMaybeMePnUser']) {
+        try {
+          const w = typeof m[f] === 'function' && m[f]();
+          if (w) return w;
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+  function ehConversaVoce(chat) {
+    const me = meuId();
+    if (!me || !chat || !chat.id) return false;
+    try { return chat.id.user === me.user; } catch (_) { return false; }
+  }
+  function conversaVoce() {
+    return todasConversas().find((c) => ehConversaVoce(c)) || null;
+  }
+  // Lê as notas das mensagens da conversa "Você". A mais nova de cada pessoa vale.
+  function lerNotas() {
+    const voce = conversaVoce();
+    if (!voce) return;
+    let mudou = false;
+    for (const m of mensagens(voce)) {
+      const corpo = String((m && m.body) || '');
+      if (!corpo.startsWith(NOTA_TAG)) continue;
+      const fim = corpo.indexOf('\n');
+      const id = (fim > 0 ? corpo.slice(NOTA_TAG.length, fim) : corpo.slice(NOTA_TAG.length)).trim();
+      const texto = fim > 0 ? corpo.slice(fim + 1).trim() : '';
+      const t = Number(m.t) || 0;
+      if (!id) continue;
+      const atual = notas[id];
+      if (!atual || t > atual.t) {
+        notas[id] = { texto: texto === NOTA_APAGADA ? '' : texto, t };
+        mudou = true;
+      }
+    }
+    if (mudou) salvarNotas();
+  }
+  function notaDe(chat) {
+    const id = idDe(chat);
+    const n = id && notas[id];
+    return n && n.texto ? n.texto : '';
+  }
+  async function enviarNota(chat, texto) {
+    const voce = conversaVoce();
+    if (!voce) {
+      alert(
+        'Não achei a conversa "Você".\n\n' +
+        '1. Clique no botão de nova conversa (o "+" verde em cima).\n' +
+        '2. Escolha o primeiro contato: o seu número, "(você)".\n' +
+        '3. Mande qualquer mensagem, por exemplo: notas\n\n' +
+        'Depois tente a nota de novo.'
+      );
+      return false;
+    }
+    const m = mod('WAWebSendTextMsgChatAction');
+    if (!m || typeof m.sendTextMsgToChat !== 'function') {
+      alert('Não consegui mandar a nota. Veja o Console (F12).');
+      return false;
+    }
+    const id = idDe(chat);
+    const corpo = NOTA_TAG + id + '\n' + (texto || NOTA_APAGADA);
+    try {
+      await m.sendTextMsgToChat(voce, corpo, {});
+      notas[id] = { texto: texto || '', t: Math.floor(Date.now() / 1000) };
+      salvarNotas();
+      return true;
+    } catch (err) {
+      console.warn(TAG, 'nota falhou', err);
+      alert('Não consegui mandar a nota. Veja o Console (F12).');
+      return false;
+    }
+  }
+  async function editarNota(chat) {
+    const atual = notaDe(chat);
+    const novo = prompt(
+      'Nota sobre ' + (tituloDe(chat) || 'esta pessoa') + '\n' +
+      'Ela não vê. A equipe vê. Deixe vazio para apagar.\n' +
+      'Não guarde senhas aqui.',
+      atual
+    );
+    if (novo === null) return; // cancelou
+    const limpo = novo.trim();
+    if (limpo === atual) return;
+    await enviarNota(chat, limpo);
+  }
+  // Faixa amarela com a nota, no topo da conversa.
+  function faixaNota() {
+    const main = document.getElementById('main');
+    let f = document.querySelector('.vxFaixaNota');
+    const chat = main && cfg.notas && chatAberto();
+    const texto = chat && !ehConversaVoce(chat) ? notaDe(chat) : '';
+    if (!texto) { if (f) f.remove(); return; }
+    const header = main.querySelector('header');
+    if (!f || !main.contains(f)) {
+      if (f) f.remove();
+      f = document.createElement('div');
+      f.className = 'vxFaixaNota';
+      f.title = 'Clique para editar a nota';
+      f.addEventListener('click', () => { const c = chatAberto(); if (c) editarNota(c); });
+      if (getComputedStyle(main).position === 'static') main.style.position = 'relative';
+      main.appendChild(f);
+    }
+    const t = '📝 ' + texto;
+    if (f.textContent !== t) f.textContent = t;
+    f.style.top = ((header && header.offsetHeight) || 60) + 6 + 'px';
   }
 
   // ---------- Categorias ----------
@@ -539,6 +680,7 @@
       let chip = linha.querySelector('.vxChip');
       const partes = [];
       let cor = '';
+      if (chat && cfg.notas && notaDe(chat)) partes.push('📝');
       for (const cat of CATEGORIAS) {
         if (!chat || !cfg[cat.chave]) continue;
         const r = textoCategoria(cat, chat);
@@ -761,7 +903,7 @@
     let esperando = 0;
     for (const c of conversas) {
       const id = idDe(c);
-      if (!id) continue;
+      if (!id || ehConversaVoce(c)) continue;
       for (const m of mensagens(c)) {
         if (!m || !m.id || !m.id.fromMe || Number(m.t) < desde) continue;
         ids.add(id);
@@ -809,9 +951,11 @@
       if (!assinaturaOk && tentativas < 120) { tentativas++; assinaturaOk = instalarAssinatura(); }
       const conversas = todasConversas();
       const porTitulo = new Map();
-      if (cfg.espera || cfg.assumir || cfg.retorno || cfg.analisar) for (const c of conversas) { const t = tituloDe(c); if (t) porTitulo.set(t, c); }
+      if (cfg.espera || cfg.assumir || cfg.retorno || cfg.analisar || cfg.notas) for (const c of conversas) { const t = tituloDe(c); if (t) porTitulo.set(t, c); }
+      if (cfg.notas) lerNotas();
       pintarLista(porTitulo);
       botoesTopo();
+      faixaNota();
       esconder();
       resumo(conversas);
       migrar(conversas);
