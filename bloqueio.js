@@ -137,6 +137,7 @@
     vistoAte.set(id, Number((msgsReais(chat).slice(-1)[0] || {}).t) || Math.floor(Date.now() / 1000));
   }
 
+  const respondidaDesde = new Map(); // id -> quando vimos a conversa respondida com número sobrando
   function lerNaoLidas() {
     try {
       const m = pegarModulo('WAWebChatCollection');
@@ -156,8 +157,15 @@
         if (jaRespondida(c)) {
           marcarVisto(c);
           if (seg) { liberar(c); continue; }
+          // Sobrou número na bolinha? Depois de 2 s respondida, zera.
+          if (n > 0) {
+            const desde = respondidaDesde.get(id) || agora;
+            respondidaDesde.set(id, desde);
+            if (agora - desde > 2000) { porNaoLidas(c, 0); respondidaDesde.delete(id); }
+          } else respondidaDesde.delete(id);
           continue;
         }
+        respondidaDesde.delete(id);
 
         const p = ligado ? pendentes(c) : 0;
         if (seg) {
@@ -505,7 +513,7 @@
         if (!selo) {
           for (const n of nomesDaLinha(linha)) {
             const c = todosPorTitulo.get(n);
-            if (c) { qtdVerde = Math.max(Number(c.unreadCount) || 0, ligado ? pendentes(c) : 0); break; }
+            if (c) { qtdVerde = jaRespondida(c) ? 0 : Math.max(Number(c.unreadCount) || 0, ligado ? pendentes(c) : 0); break; }
           }
         }
         if (qtdVerde > 0) {
