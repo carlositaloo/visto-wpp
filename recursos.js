@@ -367,26 +367,46 @@
   function salvarNotas() {
     try { localStorage.setItem(CHAVE_NOTAS, JSON.stringify(notas)); } catch (_) {}
   }
-  function meuId() {
+  function meusIds() {
+    const ids = new Set();
     for (const nome of ['WAWebUserPrefsMeUser', 'WAWebMeUser']) {
       const m = mod(nome);
       if (!m) continue;
-      for (const f of ['getMaybeMeUser', 'getMeUser', 'getMaybeMePnUser']) {
+      for (const f of ['getMaybeMeUser', 'getMeUser', 'getMaybeMePnUser', 'getMaybeMeLidUser', 'getMeLidUser', 'getMePnUser']) {
         try {
           const w = typeof m[f] === 'function' && m[f]();
-          if (w) return w;
+          if (w && w.user) ids.add(String(w.user));
         } catch (_) {}
       }
     }
-    return null;
+    return ids;
   }
+  let voceGuardada = null;
   function ehConversaVoce(chat) {
-    const me = meuId();
-    if (!me || !chat || !chat.id) return false;
-    try { return chat.id.user === me.user; } catch (_) { return false; }
+    if (!chat || !chat.id) return false;
+    if (voceGuardada && chat === voceGuardada) return true;
+    try {
+      if (chat.isSelf || chat.id.isSelf || (chat.contact && chat.contact.isMe)) return true;
+      if (meusIds().has(String(chat.id.user))) return true;
+    } catch (_) {}
+    return false;
   }
   function conversaVoce() {
-    return todasConversas().find((c) => ehConversaVoce(c)) || null;
+    if (voceGuardada) return voceGuardada;
+    const todas = todasConversas();
+    let c = todas.find((x) => ehConversaVoce(x));
+    // Plano B: na lista, a conversa da conta aparece com "(você)" no nome.
+    if (!c) {
+      const lado = document.getElementById('pane-side');
+      const el = lado && Array.from(lado.querySelectorAll('span[title], span[dir="auto"]'))
+        .find((s) => /\((você|voce|you)\)\s*$/i.test(limpar(s.getAttribute('title') || s.textContent)));
+      if (el) {
+        const nome = limpar(el.getAttribute('title') || el.textContent).replace(/\s*\((você|voce|you)\)\s*$/i, '');
+        c = todas.find((x) => tituloDe(x) === nome || tituloDe(x).replace(/\s*\((você|voce|you)\)\s*$/i, '') === nome);
+      }
+    }
+    if (c) voceGuardada = c;
+    return c || null;
   }
   // Lê as notas das mensagens da conversa "Você". A mais nova de cada pessoa vale.
   function lerNotas() {
