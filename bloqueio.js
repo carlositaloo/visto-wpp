@@ -161,7 +161,7 @@
           if (n > 0) {
             const desde = respondidaDesde.get(id) || agora;
             respondidaDesde.set(id, desde);
-            if (agora - desde > 2000) { porNaoLidas(c, 0); respondidaDesde.delete(id); }
+            if (agora - desde > 600) { porNaoLidas(c, 0); respondidaDesde.delete(id); }
           } else respondidaDesde.delete(id);
           continue;
         }
@@ -378,6 +378,8 @@
       if (!mod) return false;
       return !!trocar(mod, 'addAndSendMsgToChat', (original) => function (chat, ...resto) {
         try { liberar(chat); } catch (_) {}
+        // Você enviou: tira a bolinha na hora, sem esperar o WhatsApp.
+        setTimeout(() => { try { marcarVisto(chat); porNaoLidas(chat, 0); } catch (_) {} }, 400);
         return original.call(this, chat, ...resto);
       });
     },
