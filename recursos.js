@@ -979,7 +979,7 @@
   try { textos = JSON.parse(localStorage.getItem(CHAVE_APG) || '{}') || {}; } catch (_) {}
   let textosMudou = false;
   function idMsg(m) {
-    try { return m.id._serialized || String(m.id); } catch (_) { return null; }
+    try { return m.id._serialized || (m.id.toString && m.id.toString()) || String(m.id); } catch (_) { return null; }
   }
   function guardarTexto(m) {
     try {
@@ -997,18 +997,48 @@
     } catch (_) {}
   }
   let apagadasLigado = false;
+  let ganchoOk = false;
+  const revogadas = {}; // id da mensagem original -> true
+  function chaveId(k) {
+    try { return k._serialized || String(k); } catch (_) { return null; }
+  }
   function ligarApagadas() {
     if (apagadasLigado) return;
     const m = mod('WAWebMsgCollection');
     const col = m && (m.MsgCollection || m.default);
-    if (!col || typeof col.on !== 'function') return;
-    col.on('add', guardarTexto);
-    // A mensagem às vezes chega vazia e o texto entra depois.
-    col.on('change:body', guardarTexto);
-    col.on('change:type', guardarTexto);
+    if (!col) return;
+    // Toda mensagem nova passa por aqui antes de aparecer na tela, até a de "apagar".
+    if (typeof col.processMultipleMessages === 'function' && !col.processMultipleMessages.__vx) {
+      const orig = col.processMultipleMessages;
+      const nova = function (chatId, msgs, ...resto) {
+        try {
+          for (const msg of msgs || []) {
+            if (!msg) continue;
+            if (msg.type === 'protocol' && /revoke/.test(String(msg.subtype || ''))) {
+              const ref = chaveId(msg.protocolMessageKey);
+              if (ref) {
+                revogadas[ref] = true;
+                console.log(TAG, 'mensagem apagada:', ref, textos[ref] ? 'texto guardado' : 'sem texto guardado');
+              }
+            } else {
+              guardarTexto(msg);
+            }
+          }
+        } catch (_) {}
+        return orig.call(this, chatId, msgs, ...resto);
+      };
+      nova.__vx = true;
+      col.processMultipleMessages = nova;
+      ganchoOk = col.processMultipleMessages === nova;
+    }
+    if (typeof col.on === 'function') {
+      col.on('add', guardarTexto);
+      // A mensagem às vezes chega vazia e o texto entra depois.
+      col.on('change:body', guardarTexto);
+    }
     for (const msg of listaDe(col)) guardarTexto(msg);
     apagadasLigado = true;
-    console.log(TAG, 'guardando textos para mensagens apagadas');
+    console.log(TAG, 'guardando textos para mensagens apagadas. gancho:', ganchoOk);
   }
   // Plano B: olha as últimas mensagens das conversas que mexeram na última hora.
   function varrerRecentes() {
@@ -1020,7 +1050,9 @@
     }
   }
   window.vistoExtApagadas = () => ({
-    ligada: !!cfg.apagadas, escutando: apagadasLigado, guardadas: Object.keys(textos).length,
+    ligada: !!cfg.apagadas, escutando: apagadasLigado, gancho: ganchoOk,
+    guardadas: Object.keys(textos).length, apagadasVistas: Object.keys(revogadas).length,
+    ultimas: Object.keys(textos).slice(-3),
   });
   function salvarTextos() {
     if (!textosMudou) return;
