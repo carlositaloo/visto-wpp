@@ -1003,10 +1003,25 @@
     const col = m && (m.MsgCollection || m.default);
     if (!col || typeof col.on !== 'function') return;
     col.on('add', guardarTexto);
+    // A mensagem às vezes chega vazia e o texto entra depois.
+    col.on('change:body', guardarTexto);
+    col.on('change:type', guardarTexto);
     for (const msg of listaDe(col)) guardarTexto(msg);
     apagadasLigado = true;
     console.log(TAG, 'guardando textos para mensagens apagadas');
   }
+  // Plano B: olha as últimas mensagens das conversas que mexeram na última hora.
+  function varrerRecentes() {
+    const limite = Date.now() / 1000 - 3600;
+    for (const c of todasConversas()) {
+      if ((Number(c.t) || 0) < limite) continue;
+      const l = mensagens(c);
+      for (let i = Math.max(0, l.length - 30); i < l.length; i++) guardarTexto(l[i]);
+    }
+  }
+  window.vistoExtApagadas = () => ({
+    ligada: !!cfg.apagadas, escutando: apagadasLigado, guardadas: Object.keys(textos).length,
+  });
   function salvarTextos() {
     if (!textosMudou) return;
     textosMudou = false;
@@ -1029,6 +1044,11 @@
       if (!guardado) continue;
       let el = null;
       try { el = main.querySelector('[data-id="' + CSS.escape(id) + '"]'); } catch (_) {}
+      // Plano B: acha pelo final do id (o WhatsApp às vezes muda o começo).
+      if (!el) {
+        const fim = String((m.id && m.id.id) || '');
+        if (fim) try { el = main.querySelector('[data-id$="' + CSS.escape(fim) + '"]'); } catch (_) {}
+      }
       if (!el || el.querySelector('.vxApagada')) continue;
       const caixa = el.querySelector('.copyable-text, [class*="message-in"]') || el;
       const d = document.createElement('div');
@@ -1063,7 +1083,7 @@
       if (volta % 2 === 0) esconder();
       if (volta % 15 === 1) resumo(conversas);
       if (volta % 30 === 1) migrar(conversas);
-      if (cfg.apagadas) mostrarApagadas();
+      if (cfg.apagadas) { if (volta % 2 === 0) varrerRecentes(); mostrarApagadas(); }
     } catch (err) {
       console.warn(TAG, err);
     }
