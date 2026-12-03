@@ -85,8 +85,6 @@
     .vxChip.analisar { background:#53bdeb; color:#111b21; }
     .vxBotao.analisar { background:#53bdeb; color:#111b21; }
     .vxBotao.nota { background:#f7c948; color:#111b21; }
-    .vxApagada { margin-top:4px; padding:4px 8px; border-left:3px solid #f15c6d; border-radius:4px;
-      background:rgba(241,92,109,.12); color:#e9edef; font-size:13px; font-style:italic; white-space:pre-wrap; }
     .vxFaixaNota { position:absolute; left:50%; transform:translateX(-50%); z-index:60; max-width:70%;
       background:#f7c948; color:#111b21; font-size:13px; padding:6px 12px; border-radius:8px;
       box-shadow:0 1px 3px rgba(11,20,26,.4); cursor:pointer; white-space:pre-wrap; font-family:inherit; }
@@ -860,11 +858,6 @@
   // ---------- 5) Esconder senhas e CPFs ----------
   const SENSIVEL = /senha|password|\bcpf\b|\d{3}\.\d{3}\.\d{3}-\d{2}/i;
   function esconder() {
-    if (!cfg.esconder) {
-      // Desligado: só tira o borrado que sobrou, sem olhar todos os textos.
-      for (const el of document.querySelectorAll('.vxBorrado')) el.classList.remove('vxBorrado');
-      return;
-    }
     const alvos = document.querySelectorAll(
       '#pane-side span[dir="auto"], #pane-side span[dir="ltr"], #main span.selectable-text, #main .copyable-text span[dir]'
     );
@@ -970,152 +963,22 @@
       '⏳ Esperando: a última mensagem é do cliente, chegou hoje e não foi encerrada.';
   }
 
-  // ---------- 7) Mensagens apagadas ----------
-  // Guarda o texto das mensagens do cliente quando chegam (só neste Chrome).
-  // Se o cliente apagar depois, mostra o texto guardado embaixo de "Mensagem apagada".
-  const CHAVE_APG = 'vxTextos';
-  const MAX_TEXTOS = 3000;
-  let textos = {}; // id da mensagem -> { b, t }
-  try { textos = JSON.parse(localStorage.getItem(CHAVE_APG) || '{}') || {}; } catch (_) {}
-  let textosMudou = false;
-  function idMsg(m) {
-    try { return m.id._serialized || (m.id.toString && m.id.toString()) || String(m.id); } catch (_) { return null; }
-  }
-  function guardarTexto(m) {
-    try {
-      if (!cfg.apagadas || !m || !m.id || m.id.fromMe) return;
-      const tipo = String(m.type || '');
-      if (tipo === 'revoked' || /notification|e2e|gp2/.test(tipo)) return;
-      const id = idMsg(m);
-      if (!id || textos[id]) return;
-      const corpo = tipo === 'chat' ? String(m.body || '') : String(m.caption || '');
-      if (tipo === 'chat' && !corpo) return;
-      const nomes = { image: 'foto', video: 'vídeo', ptt: 'áudio', audio: 'áudio', document: 'arquivo', sticker: 'figurinha' };
-      const rotulo = tipo === 'chat' ? corpo : '[' + (nomes[tipo] || tipo) + ']' + (corpo ? ' ' + corpo : '');
-      textos[id] = { b: rotulo.slice(0, 2000), t: Number(m.t) || 0 };
-      textosMudou = true;
-    } catch (_) {}
-  }
-  let apagadasLigado = false;
-  let ganchoOk = false;
-  const revogadas = {}; // id da mensagem original -> true
-  function chaveId(k) {
-    try { return k._serialized || String(k); } catch (_) { return null; }
-  }
-  function ligarApagadas() {
-    if (apagadasLigado) return;
-    const m = mod('WAWebMsgCollection');
-    const col = m && (m.MsgCollection || m.default);
-    if (!col) return;
-    // Toda mensagem nova passa por aqui antes de aparecer na tela, até a de "apagar".
-    if (typeof col.processMultipleMessages === 'function' && !col.processMultipleMessages.__vx) {
-      const orig = col.processMultipleMessages;
-      const nova = function (chatId, msgs, ...resto) {
-        try {
-          for (const msg of msgs || []) {
-            if (!msg) continue;
-            if (msg.type === 'protocol' && /revoke/.test(String(msg.subtype || ''))) {
-              const ref = chaveId(msg.protocolMessageKey);
-              if (ref) {
-                revogadas[ref] = true;
-                console.log(TAG, 'mensagem apagada:', ref, textos[ref] ? 'texto guardado' : 'sem texto guardado');
-              }
-            } else {
-              guardarTexto(msg);
-            }
-          }
-        } catch (_) {}
-        return orig.call(this, chatId, msgs, ...resto);
-      };
-      nova.__vx = true;
-      col.processMultipleMessages = nova;
-      ganchoOk = col.processMultipleMessages === nova;
-    }
-    if (typeof col.on === 'function') {
-      col.on('add', guardarTexto);
-      // A mensagem às vezes chega vazia e o texto entra depois.
-      col.on('change:body', guardarTexto);
-    }
-    for (const msg of listaDe(col)) guardarTexto(msg);
-    apagadasLigado = true;
-    console.log(TAG, 'guardando textos para mensagens apagadas. gancho:', ganchoOk);
-  }
-  // Plano B: olha as últimas mensagens das conversas que mexeram na última hora.
-  function varrerRecentes() {
-    const limite = Date.now() / 1000 - 3600;
-    for (const c of todasConversas()) {
-      if ((Number(c.t) || 0) < limite) continue;
-      const l = mensagens(c);
-      for (let i = Math.max(0, l.length - 30); i < l.length; i++) guardarTexto(l[i]);
-    }
-  }
-  window.vistoExtApagadas = () => ({
-    ligada: !!cfg.apagadas, escutando: apagadasLigado, gancho: ganchoOk,
-    guardadas: Object.keys(textos).length, apagadasVistas: Object.keys(revogadas).length,
-    ultimas: Object.keys(textos).slice(-3),
-  });
-  function salvarTextos() {
-    if (!textosMudou) return;
-    textosMudou = false;
-    const ids = Object.keys(textos);
-    if (ids.length > MAX_TEXTOS) {
-      ids.sort((a, b) => textos[a].t - textos[b].t);
-      for (const k of ids.slice(0, ids.length - MAX_TEXTOS)) delete textos[k];
-    }
-    try { localStorage.setItem(CHAVE_APG, JSON.stringify(textos)); } catch (_) {}
-  }
-  function mostrarApagadas() {
-    ligarApagadas();
-    const chat = chatAberto();
-    const main = document.getElementById('main');
-    if (!chat || !main) return;
-    for (const m of mensagens(chat)) {
-      if (!m || String(m.type) !== 'revoked') continue;
-      const id = idMsg(m);
-      const guardado = id && textos[id];
-      if (!guardado) continue;
-      let el = null;
-      try { el = main.querySelector('[data-id="' + CSS.escape(id) + '"]'); } catch (_) {}
-      // Plano B: acha pelo final do id (o WhatsApp às vezes muda o começo).
-      if (!el) {
-        const fim = String((m.id && m.id.id) || '');
-        if (fim) try { el = main.querySelector('[data-id$="' + CSS.escape(fim) + '"]'); } catch (_) {}
-      }
-      if (!el || el.querySelector('.vxApagada')) continue;
-      const caixa = el.querySelector('.copyable-text, [class*="message-in"]') || el;
-      const d = document.createElement('div');
-      d.className = 'vxApagada';
-      d.textContent = '🗑 Apagada: ' + guardado.b;
-      caixa.appendChild(d);
-    }
-  }
-  setInterval(() => { if (cfg.apagadas) salvarTextos(); }, 10000);
-
   // ---------- Laço principal ----------
-  // Para ficar leve: pausa enquanto você digita/envia, e as partes pesadas rodam devagar.
-  function ocupado() { return Date.now() < (window.__vxOcupadoAte || 0); }
-  window.addEventListener('keydown', (e) => {
-    if (e.target && e.target.isContentEditable) window.__vxOcupadoAte = Date.now() + 1500;
-  }, true);
   let assinaturaOk = false;
   let tentativas = 0;
-  let volta = 0;
   setInterval(() => {
     try {
       if (!assinaturaOk && tentativas < 120) { tentativas++; assinaturaOk = instalarAssinatura(); }
-      if (document.hidden || ocupado()) return;
-      volta++;
       const conversas = todasConversas();
       const porTitulo = new Map();
       if (cfg.espera || cfg.assumir || cfg.retorno || cfg.analisar || cfg.notas) for (const c of conversas) { const t = tituloDe(c); if (t) porTitulo.set(t, c); }
-      if (cfg.notas && volta % 10 === 1) lerNotas();
+      if (cfg.notas) lerNotas();
       pintarLista(porTitulo);
       botoesTopo();
       faixaNota();
-      if (volta % 2 === 0) esconder();
-      if (volta % 15 === 1) resumo(conversas);
-      if (volta % 30 === 1) migrar(conversas);
-      if (cfg.apagadas) { if (volta % 2 === 0) varrerRecentes(); mostrarApagadas(); }
+      esconder();
+      resumo(conversas);
+      migrar(conversas);
     } catch (err) {
       console.warn(TAG, err);
     }
