@@ -138,6 +138,8 @@
   }
 
   const respondidaDesde = new Map(); // id -> quando vimos a conversa respondida com número sobrando
+  const ultimoN = new Map(); // id -> número de não lidas na última volta
+  const nossoAte = new Map(); // id -> até quando a mudança do número foi feita por nós
   function lerNaoLidas() {
     try {
       const m = pegarModulo('WAWebChatCollection');
@@ -166,6 +168,21 @@
           continue;
         }
         respondidaDesde.delete(id);
+
+        // Um colega marcou como lida em outro PC? Então vale para todos.
+        // Sinal 1: a conversa está na lista "Encerradas" (o botão Marcar como lida põe lá).
+        // Sinal 2: o WhatsApp zerou o número sozinho, com a conversa fechada aqui.
+        const antesN = ultimoN.get(id);
+        ultimoN.set(id, n);
+        let lidaFora = false;
+        try { lidaFora = !!(window.vxEstaEncerrada && window.vxEstaEncerrada(c)); } catch (_) {}
+        if (!lidaFora && antesN > 0 && n === 0 && !c.active && agora > (nossoAte.get(id) || 0)) lidaFora = true;
+        if (lidaFora && (n > 0 || seg || pendentes(c) > 0)) {
+          marcarVisto(c);
+          if (seg) { chamadasSeguradas.delete(id); tirarSegurado(id); }
+          if (n > 0) porNaoLidas(c, 0);
+          continue;
+        }
 
         const p = ligado ? pendentes(c) : 0;
         if (seg) {
@@ -207,6 +224,7 @@
   // Muda o número de não lidas pelo jeito do WhatsApp (set), para a bolinha verde redesenhar.
   // Escrever direto "chat.unreadCount = x" escondia a bolinha das mensagens seguintes.
   function porNaoLidas(chat, v) {
+    try { const i = idDaConversa(chat); if (i) nossoAte.set(i, Date.now() + 3000); } catch (_) {}
     try {
       if (typeof chat.set === 'function') {
         const muda = { unreadCount: v };

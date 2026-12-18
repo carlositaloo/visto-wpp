@@ -643,6 +643,10 @@
     }
     return false;
   }
+  // Para o bloqueio.js: a conversa foi encerrada (lida) por alguém da equipe?
+  window.vxEstaEncerrada = (chat) => {
+    try { return naLista(chat, LISTA_ENC) && estaEncerrada(chat); } catch (_) { return false; }
+  };
   async function alternarEncerrar(chat) {
     const id = idDe(chat);
     if (!id) return;
