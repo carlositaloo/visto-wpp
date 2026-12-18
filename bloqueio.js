@@ -138,6 +138,8 @@
   }
 
   const respondidaDesde = new Map(); // id -> quando vimos a conversa respondida com número sobrando
+  const ultimoN = new Map(); // id -> número de não lidas na última volta
+  const nossoAte = new Map(); // id -> até quando a mudança do número foi feita por nós
   function lerNaoLidas() {
     try {
       const m = pegarModulo('WAWebChatCollection');
@@ -167,6 +169,21 @@
         }
         respondidaDesde.delete(id);
 
+        // Um colega marcou como lida em outro PC? Então vale para todos.
+        // Sinal 1: a conversa está na lista "Encerradas" (o botão Marcar como lida põe lá).
+        // Sinal 2: o WhatsApp zerou o número sozinho, com a conversa fechada aqui.
+        const antesN = ultimoN.get(id);
+        ultimoN.set(id, n);
+        let lidaFora = false;
+        try { lidaFora = !!(window.vxEstaEncerrada && window.vxEstaEncerrada(c)); } catch (_) {}
+        if (!lidaFora && antesN > 0 && n === 0 && !c.active && agora > (nossoAte.get(id) || 0)) lidaFora = true;
+        if (lidaFora && (n > 0 || seg || pendentes(c) > 0)) {
+          marcarVisto(c);
+          if (seg) { chamadasSeguradas.delete(id); tirarSegurado(id); }
+          if (n > 0) porNaoLidas(c, 0);
+          continue;
+        }
+
         const p = ligado ? pendentes(c) : 0;
         if (seg) {
           seg.qtd = Math.max(seg.qtd || 1, p, 1);
@@ -184,7 +201,11 @@
       }
     } catch (_) {}
   }
-  setInterval(lerNaoLidas, 300);
+  // Roda a cada 1 s (antes 0,3 s). Pausa enquanto você digita ou envia.
+  setInterval(() => {
+    if (document.hidden || Date.now() < (window.__vxOcupadoAte || 0)) return;
+    lerNaoLidas();
+  }, 1000);
 
   // Última mensagem de verdade da conversa (pula avisos do sistema).
   function ultimaMsgReal(chat) {
@@ -203,6 +224,7 @@
   // Muda o número de não lidas pelo jeito do WhatsApp (set), para a bolinha verde redesenhar.
   // Escrever direto "chat.unreadCount = x" escondia a bolinha das mensagens seguintes.
   function porNaoLidas(chat, v) {
+    try { const i = idDaConversa(chat); if (i) nossoAte.set(i, Date.now() + 3000); } catch (_) {}
     try {
       if (typeof chat.set === 'function') {
         const muda = { unreadCount: v };
@@ -377,10 +399,17 @@
       const mod = pegarModulo('WAWebSendMsgChatAction');
       if (!mod) return false;
       return !!trocar(mod, 'addAndSendMsgToChat', (original) => function (chat, ...resto) {
-        try { liberar(chat); } catch (_) {}
-        // Você enviou: tira a bolinha na hora, sem esperar o WhatsApp.
-        setTimeout(() => { try { marcarVisto(chat); porNaoLidas(chat, 0); } catch (_) {} }, 400);
-        return original.call(this, chat, ...resto);
+        // Primeiro manda a mensagem. O resto fica para depois, sem travar o envio.
+        const r = original.call(this, chat, ...resto);
+        setTimeout(() => {
+          try {
+            const id = idDaConversa(chat);
+            if (id && segurados.has(id)) liberar(chat);
+            marcarVisto(chat);
+            if (Number(chat.unreadCount) > 0) porNaoLidas(chat, 0);
+          } catch (_) {}
+        }, 400);
+        return r;
       });
     },
   };
@@ -611,13 +640,14 @@
   }
 
   setInterval(() => {
+    if (document.hidden || Date.now() < (window.__vxOcupadoAte || 0)) return;
     try {
       const titulos = ligado ? titulosSegurados() : new Map();
       pintarLista(titulos);
       // O botão "Marcar como lida" agora fica no recursos.js (também encerra).
       if (barra) { barra.remove(); barra = null; }
     } catch (_) {}
-  }, 500);
+  }, 1000);
 
   // Para o recursos.js usar.
   window.vistoExt = {

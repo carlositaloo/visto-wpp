@@ -3,19 +3,45 @@
 <head>
   <meta charset="utf-8">
   <style>
-    body { font-family: Segoe UI, sans-serif; width: 240px; margin: 12px; }
-    label { display: flex; gap: 8px; align-items: center; font-size: 14px; cursor: pointer; }
-    p { font-size: 12px; color: #555; }
-    button { width: 100%; padding: 6px; border: 0; border-radius: 6px; background: #00a884;
-             color: #111b21; font-weight: 600; cursor: pointer; }
+    :root { --fundo:#111b21; --cartao:#202c33; --linha:#2a3942; --texto:#e9edef; --fraco:#8696a0; --verde:#00a884; }
+    * { box-sizing: border-box; }
+    body { margin: 0; width: 300px; background: var(--fundo); color: var(--texto);
+           font-family: "Segoe UI", sans-serif; font-size: 13px; }
+    .topo { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--cartao); }
+    .logo { width: 30px; height: 30px; border-radius: 50%; background: var(--verde); color: #111b21;
+            display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; }
+    .nome { font-weight: 600; font-size: 14px; }
+    .ver { color: var(--fraco); font-size: 11px; }
+    .grupo { padding: 6px 14px 2px; color: var(--verde); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+    .item { display: flex; align-items: center; gap: 10px; padding: 7px 14px; cursor: pointer; }
+    .item:hover { background: var(--cartao); }
+    .ic { width: 20px; text-align: center; font-size: 15px; }
+    .txt { flex: 1; }
+    .txt small { display: block; color: var(--fraco); font-size: 11px; }
+    .chave { position: relative; width: 34px; height: 18px; flex: none; }
+    .chave input { opacity: 0; width: 0; height: 0; }
+    .chave span { position: absolute; inset: 0; background: #3b4a54; border-radius: 9px; transition: .15s; }
+    .chave span::before { content: ''; position: absolute; width: 14px; height: 14px; left: 2px; top: 2px;
+                          background: #fff; border-radius: 50%; transition: .15s; }
+    .chave input:checked + span { background: var(--verde); }
+    .chave input:checked + span::before { transform: translateX(16px); }
+    .rodape { padding: 10px 14px 12px; border-top: 1px solid var(--linha); margin-top: 6px; }
+    button { width: 100%; padding: 7px; border: 0; border-radius: 16px; background: var(--verde);
+             color: #111b21; font-weight: 600; cursor: pointer; font-family: inherit; }
     button:hover { background: #06cf9c; }
+    .aviso { color: var(--fraco); font-size: 11px; text-align: center; margin-top: 6px; }
   </style>
 </head>
 <body>
-  <label><input type="checkbox" id="ligado"> Segurar o visto</label>
-  <p>Ligado: a conversa só fica lida quando você responde.</p>
-  <button id="config">Configurações</button>
-  <p style="color:#999" id="versao"></p>
+  <div class="topo">
+    <div class="logo">✓</div>
+    <div><div class="nome">Visto só respondendo</div><div class="ver" id="versao"></div></div>
+  </div>
+  <div id="lista"></div>
+  <div class="rodape">
+    <button id="config">⚙ Mais configurações</button>
+    <div class="aviso">Depois de mudar, dê F5 no WhatsApp Web.</div>
+  </div>
   <script src="padrao.js"></script>
   <script src="popup.js"></script>
 </body>
